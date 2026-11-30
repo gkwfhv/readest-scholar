@@ -4,6 +4,8 @@ import { DEFAULT_AI_SETTINGS } from '@/services/ai/constants';
 
 const mocks = vi.hoisted(() => ({
   fetchModels: vi.fn(async () => [{ id: 'embedding-first' }, { id: 'chat-second' }]),
+  healthCheck: vi.fn(async () => true),
+  verifyEmbeddingModel: vi.fn(async () => {}),
   saveSettings: vi.fn(async () => {}),
   setSettings: vi.fn(),
   saveNativeCredential: vi.fn(async () => {}),
@@ -38,7 +40,12 @@ vi.mock('@/store/settingsStore', () => ({
 vi.mock('@/services/ai/providers/OpenRouterProvider', () => ({
   fetchOpenRouterModels: mocks.fetchModels,
 }));
-vi.mock('@/services/ai/providers', () => ({ getAIProvider: vi.fn() }));
+vi.mock('@/services/ai/providers', () => ({
+  getAIProvider: () => ({ healthCheck: mocks.healthCheck }),
+}));
+vi.mock('@/services/ai/embeddingPreflight', () => ({
+  verifyEmbeddingModel: mocks.verifyEmbeddingModel,
+}));
 vi.mock('@/services/environment', () => ({ isTauriAppPlatform: () => mocks.native }));
 vi.mock('@/services/ai/webCredentials', () => ({ saveWebAiCredential: mocks.saveWebCredential }));
 vi.mock('@/services/ai/nativeCredentials', () => ({
@@ -55,6 +62,43 @@ describe('OpenAI-compatible model settings', () => {
     mocks.native = false;
     localStorage.setItem('user', JSON.stringify({ id: 'alice' }));
     mocks.fetchModels.mockResolvedValue([{ id: 'embedding-first' }, { id: 'chat-second' }]);
+  });
+
+  it('reports chat as connected when the automatic embedding model returns 404', async () => {
+    mocks.verifyEmbeddingModel.mockRejectedValueOnce(
+      new Error('Embedding model unavailable: Not Found'),
+    );
+    render(<AIPanel />);
+    fireEvent.change(screen.getByDisplayValue('private-embedding-model'), {
+      target: { value: '' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }));
+
+    expect(await screen.findByText(/Chat connected\. For semantic search/)).toBeTruthy();
+    expect(mocks.healthCheck).toHaveBeenCalledOnce();
+    expect(mocks.verifyEmbeddingModel).toHaveBeenCalledOnce();
+    expect(screen.queryByText('Connected')).toBeNull();
+  });
+
+  it('reports a full connection when the automatic embedding check succeeds', async () => {
+    render(<AIPanel />);
+    fireEvent.change(screen.getByDisplayValue('private-embedding-model'), {
+      target: { value: '' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }));
+
+    expect(await screen.findByText('Connected')).toBeTruthy();
+    expect(mocks.verifyEmbeddingModel).toHaveBeenCalledOnce();
+  });
+
+  it('still shows errors for an explicitly configured embedding model', async () => {
+    const error = 'Embedding model unavailable: Not Found';
+    mocks.verifyEmbeddingModel.mockRejectedValueOnce(new Error(error));
+    render(<AIPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }));
+
+    expect(await screen.findByText(error)).toBeTruthy();
+    expect(screen.queryByText(/Chat connected\. For semantic search/)).toBeNull();
   });
 
   it('keeps custom chat and embedding IDs after model discovery', async () => {

@@ -913,6 +913,8 @@
   "Connection": "連線",
   "Test Connection": "測試連線",
   "Connected": "已連線",
+  "Chat connected. For semantic search, use a Base URL or model that supports embeddings.": "聊天已連線。若要使用語意搜尋，請選用支援向量嵌入的 Base URL 或模型。",
+  "Leave blank to try the default embedding model at this Base URL.": "留空時，將嘗試透過此 Base URL 使用預設嵌入模型。",
   "Custom Colors": "自定義顏色",
   "Color E-Ink Mode": "彩色墨水屏模式",
   "Reading Ruler": "閱讀尺",

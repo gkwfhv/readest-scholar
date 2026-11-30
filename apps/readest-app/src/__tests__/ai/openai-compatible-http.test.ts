@@ -1,9 +1,10 @@
 /** @vitest-environment jsdom */
 import { createServer, type Server } from 'node:http';
 import { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { embed, generateText } from 'ai';
 import { DEFAULT_AI_SETTINGS } from '@/services/ai/constants';
+import { verifyEmbeddingModel } from '@/services/ai/embeddingPreflight';
 import {
   fetchOpenRouterModels,
   OpenRouterProvider,
@@ -75,6 +76,10 @@ afterAll(async () => {
 });
 
 describe('OpenAI-compatible HTTP integration', () => {
+  beforeEach(() => {
+    records.length = 0;
+  });
+
   it('uses configured model IDs and bearer key for models, embeddings and chat', async () => {
     const provider = new OpenRouterProvider({
       ...DEFAULT_AI_SETTINGS,
@@ -106,6 +111,25 @@ describe('OpenAI-compatible HTTP integration', () => {
     expect(records.filter((record) => record.model).map((record) => record.model)).toEqual([
       'custom-embed',
       'custom-chat',
+    ]);
+  });
+
+  it('checks the default embedding model through the configured Base URL when left blank', async () => {
+    const provider = new OpenRouterProvider({
+      ...DEFAULT_AI_SETTINGS,
+      provider: 'openrouter',
+      openrouterBaseUrl: baseUrl,
+      openrouterApiKey: 'synthetic-test-key',
+    });
+
+    await verifyEmbeddingModel(provider);
+
+    expect(records).toEqual([
+      {
+        path: '/v1/embeddings',
+        authorization: 'Bearer synthetic-test-key',
+        model: 'openai/text-embedding-3-small',
+      },
     ]);
   });
 });
