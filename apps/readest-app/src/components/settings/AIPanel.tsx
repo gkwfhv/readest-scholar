@@ -24,7 +24,7 @@ import { exportReedyMetricsBundle } from '@/services/reedy/instrumentation';
 import { isTauriAppPlatform } from '@/services/environment';
 import { BoxedList, SettingLabel, SettingsRow, SettingsSwitchRow } from './primitives';
 
-type ConnectionStatus = 'idle' | 'testing' | 'success' | 'error';
+type ConnectionStatus = 'idle' | 'testing' | 'success' | 'chat-only' | 'error';
 type CustomModelStatus = 'idle' | 'validating' | 'valid' | 'invalid';
 
 const CUSTOM_MODEL_VALUE = '__custom__';
@@ -427,16 +427,22 @@ const AIPanel: React.FC = () => {
       };
       const aiProvider = getAIProvider(testSettings);
       const isHealthy = await aiProvider.healthCheck();
-      if (isHealthy) {
-        await verifyEmbeddingModel(aiProvider);
-        setConnectionStatus('success');
-      } else {
+      if (!isHealthy) {
         setConnectionStatus('error');
         setErrorMessage(
           provider === 'ollama'
             ? _("Couldn't connect to Ollama. Is it running?")
             : _('Invalid API key or connection failed'),
         );
+        return;
+      }
+
+      try {
+        await verifyEmbeddingModel(aiProvider);
+        setConnectionStatus('success');
+      } catch (error) {
+        if (provider !== 'openrouter' || openrouterEmbeddingModel) throw error;
+        setConnectionStatus('chat-only');
       }
     } catch (error) {
       setConnectionStatus('error');
@@ -791,9 +797,7 @@ const AIPanel: React.FC = () => {
               ))}
             </datalist>
             <span className='text-base-content/60 text-xs'>
-              {_(
-                'Leave blank to use the default embedding model. For a compatible endpoint, enter a supported embedding model ID.',
-              )}
+              {_('Leave blank to try the default embedding model at this Base URL.')}
             </span>
           </div>
         </BoxedList>
@@ -886,7 +890,7 @@ const AIPanel: React.FC = () => {
       >
         <div className='flex min-h-14 items-center justify-between gap-3 pe-4'>
           <button
-            className='btn btn-outline btn-sm'
+            className='btn btn-outline btn-sm shrink-0'
             onClick={handleTestConnection}
             disabled={!enabled || connectionStatus === 'testing'}
           >
@@ -897,6 +901,14 @@ const AIPanel: React.FC = () => {
               <span className='text-success flex items-center gap-1 text-sm'>
                 <PiCheckCircle className='size-4 shrink-0' />
                 {_('Connected')}
+              </span>
+            )}
+            {connectionStatus === 'chat-only' && (
+              <span role='status' className='text-warning flex items-center gap-1 text-sm'>
+                <PiWarningCircle className='size-4 shrink-0' aria-hidden='true' />
+                {_(
+                  'Chat connected. For semantic search, use a Base URL or model that supports embeddings.',
+                )}
               </span>
             )}
             {connectionStatus === 'error' && (
