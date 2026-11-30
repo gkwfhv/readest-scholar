@@ -1,5 +1,4 @@
-import type { AISettings } from './types';
-import type { AiCredentialField } from './nativeCredentials';
+import { AI_CREDENTIAL_FIELDS, type AiCredentialField, type AISettings } from './types';
 
 const URL = '/api/scholar/ai/credentials';
 
@@ -14,14 +13,12 @@ export async function loadWebAiCredentials(
   });
   if (!response.ok) throw new Error('AI credential vault could not load keys');
   const payload = (await response.json()) as Record<string, unknown>;
-  return {
-    ...(typeof payload['aiGatewayApiKey'] === 'string'
-      ? { aiGatewayApiKey: payload['aiGatewayApiKey'] }
-      : {}),
-    ...(typeof payload['openrouterApiKey'] === 'string'
-      ? { openrouterApiKey: payload['openrouterApiKey'] }
-      : {}),
-  };
+  const credentials: Pick<AISettings, AiCredentialField> = {};
+  for (const field of AI_CREDENTIAL_FIELDS) {
+    const value = payload[field];
+    if (typeof value === 'string') credentials[field] = value;
+  }
+  return credentials;
 }
 
 export async function saveWebAiCredential(

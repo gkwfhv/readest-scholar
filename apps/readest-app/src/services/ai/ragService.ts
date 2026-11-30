@@ -4,6 +4,7 @@ import { runBookAiWork } from './bookAiWork';
 import { chunkSection, extractTextFromDocument } from './utils/chunker';
 import { withRetryAndTimeout, AI_TIMEOUTS, AI_RETRY_CONFIGS } from './utils/retry';
 import { getAIProvider } from './providers';
+import { embeddingIndexModelId } from './embeddingConfig';
 import { aiLogger } from './logger';
 import { stubTranslation as _ } from '@/utils/misc';
 import type { AISettings, TextChunk, ScoredChunk, EmbeddingProgress, BookIndexMeta } from './types';
@@ -35,12 +36,17 @@ const DEGRADED_EMBEDDING_MODEL = 'bm25-only';
 // per-request timeout once a PDF has a few hundred chunks.
 const EMBEDDING_BATCH_SIZE = 32;
 
-export async function isBookIndexed(bookHash: string, pdfPageSections = false): Promise<boolean> {
+export async function isBookIndexed(
+  bookHash: string,
+  pdfPageSections = false,
+  embeddingModel?: string,
+): Promise<boolean> {
   const meta = await aiStore.getMeta(bookHash);
   const indexed =
     !!meta &&
     meta.totalChunks > 0 &&
     meta.embeddingModel !== DEGRADED_EMBEDDING_MODEL &&
+    (!embeddingModel || meta.embeddingModel === embeddingModel) &&
     (!pdfPageSections || meta.pageNumberScheme === 'pdf-section');
   aiLogger.rag.isIndexed(bookHash, indexed);
   return indexed;
@@ -94,12 +100,14 @@ async function indexBookInner(
   const startTime = Date.now();
   const title = extractTitle(bookDoc.metadata);
 
-  if (await isBookIndexed(bookHash, pdfPageSections)) return;
+  let embeddingModelName = embeddingIndexModelId(settings, true);
+  if (await isBookIndexed(bookHash, pdfPageSections, embeddingModelName)) return;
+  let previousIndex = await aiStore.getMeta(bookHash);
   assertCurrent();
-  // A pre-Phase-5 PDF index used estimated 1500-character pages. Replace its
-  // chunks and BM25 data before storing physical page citations.
-  if (pdfPageSections && (await aiStore.getMeta(bookHash))) {
+  // Old PDF indexes used estimated pages and must never provide physical citations.
+  if (pdfPageSections && previousIndex && previousIndex.pageNumberScheme !== 'pdf-section') {
     await aiStore.clearBook(bookHash);
+    previousIndex = null;
   }
 
   aiLogger.rag.indexStart(bookHash, title);
@@ -159,12 +167,6 @@ async function indexBookInner(
     }
 
     onProgress?.({ current: 0, total: allChunks.length, phase: 'embedding' });
-    let embeddingModelName =
-      settings.provider === 'ollama'
-        ? settings.ollamaEmbeddingModel
-        : settings.provider === 'openrouter'
-          ? settings.openrouterEmbeddingModel || 'text-embedding-3-small'
-          : settings.aiGatewayEmbeddingModel || 'text-embedding-3-small';
     aiLogger.embedding.start(embeddingModelName, allChunks.length);
 
     const texts = allChunks.map((c) => c.text);
@@ -215,6 +217,10 @@ async function indexBookInner(
     }
 
     assertCurrent();
+    if (previousIndex) {
+      await aiStore.clearBook(bookHash);
+      assertCurrent();
+    }
     onProgress?.({ current: 0, total: 2, phase: 'indexing' });
     aiLogger.store.saveChunks(bookHash, allChunks.length);
     await aiStore.saveChunks(allChunks, assertCurrent);
@@ -254,7 +260,7 @@ export async function hybridSearch(
   aiLogger.search.query(query, maxPage);
   let queryEmbedding: number[] | null = null;
   const meta = await aiStore.getMeta(bookHash);
-  if (meta?.embeddingModel !== 'bm25-only') {
+  if (!meta || meta.embeddingModel === embeddingIndexModelId(settings, true)) {
     const provider = getAIProvider(settings);
     try {
       // use AI SDK embed with provider's embedding model
