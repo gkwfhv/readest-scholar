@@ -92,6 +92,16 @@ beforeEach(() => {
   deleteIntents = [];
 });
 
+it('opens a downloaded translation without downloading the original PDF', async () => {
+  const original = makeBook({ format: 'PDF', uploadedAt: 100, downloadedAt: null });
+  const { result, handleBookDownload } = setup(false);
+  await result.current.openBook(original, undefined, { translation: 'dual' });
+  await flushNavigation();
+
+  expect(handleBookDownload).not.toHaveBeenCalled();
+  expect(navigateToReader).toHaveBeenCalledWith(expect.anything(), ['h1'], 'translation=dual');
+});
+
 describe('useOpenBook — a missing local file must not delete the cloud copy (#5265)', () => {
   it('never offers to delete a book whose bytes may still be on the file mirror', async () => {
     routing.backends = ['gdrive'];

@@ -233,6 +233,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     readyBook: boolean;
   } | null>(null);
   const [translationDownloading, setTranslationDownloading] = useState(false);
+  const [translationOpenError, setTranslationOpenError] = useState('');
   const [importBookUrl] = useState(searchParams?.get('url') || '');
 
   const abortDeletionRef = useRef(false);
@@ -944,6 +945,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
         void openBook(book);
         return;
       }
+      setTranslationOpenError('');
       setTranslationOpen({ book, kinds, readyBook });
     },
     [openBook, _],
@@ -1031,45 +1033,31 @@ const Bookshelf: React.FC<BookshelfProps> = ({
 
   const handleTranslationChoice = async (choice: 'original' | TranslationOutputKind | 'epub') => {
     const target = translationOpen;
-    if (!target || !appService) return;
+    if (!target || !appService || translationDownloading) return;
     const { book } = target;
     if (choice === 'original') {
       setTranslationOpen(null);
       await openBook(book);
       return;
     }
-    if (choice === 'epub') {
-      setTranslationDownloading(true);
-      try {
-        const derived = await ensureTranslatedBook(envConfig, appService, book);
-        setTranslationOpen(null);
-        if (derived) await openBook(derived);
-        else await openBook(book);
-      } catch {
-        eventDispatcher.dispatch('toast', {
-          type: 'error',
-          message: _('Could not import the translated EPUB.'),
-        });
-        setTranslationOpen(null);
-        await openBook(book);
-      } finally {
-        setTranslationDownloading(false);
-      }
-      return;
-    }
+    setTranslationOpenError('');
     setTranslationDownloading(true);
     try {
-      const files = await ensureTranslatedFiles(envConfig, appService, book);
-      if (!files.some((ref) => ref.kind === choice)) throw new Error('missing');
+      if (choice === 'epub') {
+        const derived = await ensureTranslatedBook(envConfig, appService, book);
+        if (!derived) throw new Error('Translated EPUB is unavailable');
+        await openBook(derived);
+      } else {
+        await ensureTranslatedFiles(envConfig, appService, book, choice);
+        await openBook(book, undefined, { translation: choice });
+      }
       setTranslationOpen(null);
-      await openBook(book, undefined, { translation: choice });
     } catch {
-      eventDispatcher.dispatch('toast', {
-        type: 'error',
-        message: _('Could not download the translated PDF. Opening the original.'),
-      });
-      setTranslationOpen(null);
-      await openBook(book);
+      setTranslationOpenError(
+        choice === 'epub'
+          ? _('Could not import the translated EPUB.')
+          : _('Could not download the translated PDF. Try again.'),
+      );
     } finally {
       setTranslationDownloading(false);
     }
@@ -1378,8 +1366,9 @@ const Bookshelf: React.FC<BookshelfProps> = ({
           kinds={translationOpen.kinds}
           translatedBook={translationOpen.readyBook}
           downloading={translationDownloading}
+          error={translationOpenError}
           onChoose={(choice) => void handleTranslationChoice(choice)}
-          onCancel={() => void handleTranslationChoice('original')}
+          onCancel={() => setTranslationOpen(null)}
         />
       )}
       {translationOutcomes && (

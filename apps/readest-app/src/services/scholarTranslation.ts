@@ -1,3 +1,4 @@
+import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import type {
   Book,
   BookTranslation,
@@ -8,7 +9,7 @@ import type {
 } from '@/types/book';
 import type { AppService } from '@/types/system';
 import type { EnvConfigType } from '@/services/environment';
-import { getAPIBaseUrl } from '@/services/environment';
+import { getAPIBaseUrl, isTauriAppPlatform } from '@/services/environment';
 import { CLOUD_BOOKS_SUBDIR } from '@/services/constants';
 import { getScholarAccountId } from '@/services/scholarFileBaseline';
 import {
@@ -310,21 +311,7 @@ export async function downloadOutputs(
       files.push(existing);
       continue;
     }
-    if (output.fileSize > MAX_OUTPUT_BYTES) throw new TranslationError('too-large');
-    // The signed URL can stall; without a bound, finalizeJob (and the badge
-    // mutex) would stay in flight forever. Downloads are large, so allow more.
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);
-    let response: Response;
-    try {
-      response = await fetch(output.downloadUrl, { signal: controller.signal });
-    } finally {
-      clearTimeout(timer);
-    }
-    if (!response.ok) throw new TranslationError('server-error');
-    const bytes = await response.arrayBuffer();
-    if (bytes.byteLength !== output.fileSize) throw new TranslationError('server-error');
-    if ((await sha256Hex(bytes)) !== output.sha256) throw new TranslationError('server-error');
+    const bytes = await fetchOutputBytes(output);
     await appService.writeFile(path, 'Books', bytes);
     files.push({
       jobId: job.id,
@@ -410,16 +397,18 @@ export const derivedTranslationHash = (source: Book): string =>
 
 async function fetchOutputBytes(output: TranslationOutput): Promise<ArrayBuffer> {
   if (output.fileSize > MAX_OUTPUT_BYTES) throw new TranslationError('too-large');
+  // Keep the deadline active until the whole signed download arrives.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);
-  let response: Response;
+  const fetchOutput = isTauriAppPlatform() ? tauriFetch : globalThis.fetch;
+  let bytes: ArrayBuffer;
   try {
-    response = await fetch(output.downloadUrl, { signal: controller.signal });
+    const response = await fetchOutput(output.downloadUrl, { signal: controller.signal });
+    if (!response.ok) throw new TranslationError('server-error');
+    bytes = await response.arrayBuffer();
   } finally {
     clearTimeout(timer);
   }
-  if (!response.ok) throw new TranslationError('server-error');
-  const bytes = await response.arrayBuffer();
   if (bytes.byteLength !== output.fileSize) throw new TranslationError('server-error');
   if ((await sha256Hex(bytes)) !== output.sha256) throw new TranslationError('server-error');
   return bytes;
@@ -594,29 +583,43 @@ export async function startTranslation(
   }
 }
 
-/** Cross-device case: the synced state says succeeded but this device holds no
- *  bytes. Re-fetch the job's signed URLs and download them. */
+/** Make the selected PDF edition available, preserving any other local edition. */
 export async function ensureTranslatedFiles(
   envConfig: EnvConfigType,
   appService: AppService,
   book: Book,
+  kind: TranslationOutputKind,
 ): Promise<TranslationFileRef[]> {
-  const translation = book.translation;
+  const current = useLibraryStore.getState().getBookByHash(book.hash) ?? book;
+  const translation = current.translation;
   if (!translation || translation.state !== 'succeeded') {
     throw new TranslationError('source-missing');
   }
-  const local = (book.translationFiles ?? []).filter((ref) => ref.jobId === translation.jobId);
-  const allPresent =
-    local.length > 0 &&
-    (
-      await Promise.all(local.map((ref) => appService.exists(ref.path, 'Books').catch(() => false)))
-    ).every(Boolean);
-  if (allPresent) return local;
+  const local = (current.translationFiles ?? []).filter((ref) => ref.jobId === translation.jobId);
+  const existing = local.find((ref) => ref.kind === kind);
+  if (existing && (await appService.exists(existing.path, 'Books').catch(() => false)))
+    return local;
+
   const job = await getJob(translation.jobId);
-  if (job.state !== 'succeeded') throw new TranslationError('source-missing');
-  const files = await downloadOutputs(appService, book, job);
-  await pruneTranslationFiles(appService, book, files);
-  await applyJobToBook(envConfig, book, job, files);
+  const output = job.outputs?.find((item) => item.kind === kind);
+  if (job.id !== translation.jobId || job.state !== 'succeeded' || !output) {
+    throw new TranslationError('source-missing');
+  }
+  const [downloaded] = await downloadOutputs(appService, current, { ...job, outputs: [output] });
+  const latest = useLibraryStore.getState().getBookByHash(book.hash) ?? current;
+  if (
+    !downloaded ||
+    latest.translation?.jobId !== job.id ||
+    latest.translation.state !== 'succeeded'
+  ) {
+    throw new TranslationError('source-missing');
+  }
+  const files = (latest.translationFiles ?? []).filter(
+    (ref) => ref.jobId === job.id && ref.kind !== kind,
+  );
+  files.push(downloaded);
+  await applyJobToBook(envConfig, latest, job, files);
+  await pruneTranslationFiles(appService, latest, files);
   return files;
 }
 

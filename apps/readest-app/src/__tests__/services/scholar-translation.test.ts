@@ -1,15 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AppService } from '@/types/system';
 import type { Book } from '@/types/book';
 
 const mocks = vi.hoisted(() => ({
   fetchWithAuth: vi.fn(),
+  nativeFetch: vi.fn(),
+  native: false,
   updateBook: vi.fn(async (_envConfig: unknown, book: unknown) => book),
   uploadBook: vi.fn(async () => {}),
   writeFile: vi.fn(async () => {}),
   deleteFile: vi.fn(async () => {}),
-  exists: vi.fn(async () => false),
+  exists: vi.fn(async (_path: string) => false),
   accountId: 'acct' as string | null,
   importBook: vi.fn(),
   library: [] as Array<{ hash: string; title: string }>,
@@ -20,7 +22,11 @@ vi.mock('@/utils/transfer', () => ({ toProgressPercent: () => 0 }));
 vi.mock('@/services/scholarFileBaseline', () => ({
   getScholarAccountId: async () => mocks.accountId,
 }));
-vi.mock('@/services/environment', () => ({ getAPIBaseUrl: () => 'https://api.test' }));
+vi.mock('@/services/environment', () => ({
+  getAPIBaseUrl: () => 'https://api.test',
+  isTauriAppPlatform: () => mocks.native,
+}));
+vi.mock('@tauri-apps/plugin-http', () => ({ fetch: mocks.nativeFetch }));
 vi.mock('@/services/constants', () => ({ CLOUD_BOOKS_SUBDIR: 'Books' }));
 vi.mock('@/utils/book', () => ({
   getDir: () => 'hash1',
@@ -48,6 +54,7 @@ const {
   availableTranslationKinds,
   createJob,
   downloadOutputs,
+  ensureTranslatedFiles,
   ensureUploaded,
   pruneTranslationFiles,
   describeJobFailure,
@@ -80,8 +87,11 @@ const jsonResponse = (value: unknown) => ({ json: async () => value });
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.accountId = 'acct';
+  mocks.native = false;
   mocks.exists.mockResolvedValue(false);
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe('createJob', () => {
   it('sends the documented fields and never a prompt/style override', async () => {
@@ -395,6 +405,89 @@ describe('downloadOutputs', () => {
     expect(files[0]?.path).toBe('hash1/translation-job-1-dual.pdf');
     expect(mocks.writeFile).toHaveBeenCalledWith(files[0]?.path, 'Books', bytes);
     vi.unstubAllGlobals();
+  });
+
+  it('downloads a signed translation through the native HTTP transport', async () => {
+    const sha256 = await sha256Of(bytes);
+    mocks.native = true;
+    mocks.nativeFetch.mockResolvedValueOnce({ ok: true, arrayBuffer: async () => bytes });
+    const browserFetch = vi.fn().mockRejectedValue(new TypeError('Cross-origin request blocked'));
+    vi.stubGlobal('fetch', browserFetch);
+
+    await expect(
+      downloadOutputs(appService, book(), {
+        id: 'job-1',
+        state: 'succeeded',
+        progress: 100,
+        mode: 'dual',
+        outputs: [
+          { kind: 'dual', downloadUrl: 'https://files/x.pdf', sha256, fileSize: bytes.byteLength },
+        ],
+      }),
+    ).resolves.toHaveLength(1);
+    expect(browserFetch).not.toHaveBeenCalled();
+    expect(mocks.nativeFetch).toHaveBeenCalledWith('https://files/x.pdf', expect.any(Object));
+  });
+
+  it('fetches the selected bilingual PDF even when the Chinese PDF is already local', async () => {
+    const sha256 = await sha256Of(bytes);
+    const mono = {
+      jobId: 'job-1',
+      kind: 'mono' as const,
+      path: 'hash1/translation-job-1-mono.pdf',
+      sha256,
+      fileSize: bytes.byteLength,
+      downloadedAt: 1,
+    };
+    const translation = {
+      jobId: 'job-1',
+      state: 'succeeded' as const,
+      progress: 100,
+      mode: 'both' as const,
+      outputs: ['mono', 'dual'] as const,
+      errorCode: null,
+      updatedAt: 1,
+    };
+    mocks.exists.mockImplementation(async (path: string) => path === mono.path);
+    mocks.fetchWithAuth.mockResolvedValueOnce(
+      jsonResponse({
+        id: 'job-1',
+        state: 'succeeded',
+        progress: 100,
+        mode: 'both',
+        outputs: [
+          {
+            kind: 'mono',
+            downloadUrl: 'https://files/mono.pdf',
+            sha256,
+            fileSize: bytes.byteLength,
+          },
+          {
+            kind: 'dual',
+            downloadUrl: 'https://files/dual.pdf',
+            sha256,
+            fileSize: bytes.byteLength,
+          },
+        ],
+      }),
+    );
+    const fetchMock = vi.fn(async () => ({ ok: true, arrayBuffer: async () => bytes }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const files = await ensureTranslatedFiles(
+      envConfig,
+      appService,
+      book({
+        translation: { ...translation, outputs: [...translation.outputs] },
+        translationFiles: [mono],
+      }),
+      'dual',
+    );
+
+    expect(files.map((file) => file.kind)).toEqual(['mono', 'dual']);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith('https://files/dual.pdf', expect.any(Object));
+    expect(mocks.deleteFile).not.toHaveBeenCalled();
   });
 
   it('reuses an existing verified file without re-downloading', async () => {
