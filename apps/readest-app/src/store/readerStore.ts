@@ -254,7 +254,7 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
         known: config.widePages,
         onFound: (ids) => useBookDataStore.getState().setConfig(id, { widePages: ids }),
       });
-      if (!bookDoc || (!isPseStream && !isFeed && !file) || reload) {
+      if (translationKind || !bookDoc || (!isPseStream && !isFeed && !file) || reload) {
         console.log('Loading book', key);
         if (isPseStream) {
           const data = parsePseStreamFileName(book.url!);
@@ -271,7 +271,9 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
           // A translated PDF opens under the SAME book hash/config; only the
           // file changes. The mode was consumed once, so every open asks again.
           const translationRef = translationKind
-            ? (book.translationFiles ?? []).find((ref) => ref.kind === translationKind)
+            ? (book.translationFiles ?? []).find(
+                (ref) => ref.kind === translationKind && ref.jobId === book.translation?.jobId,
+              )
             : undefined;
           const translationPath = translationRef
             ? await appService.resolveFilePath(translationRef.path, 'Books').catch(() => null)
@@ -279,6 +281,7 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
           const translationFile = translationPath
             ? await appService.openFile(translationPath, 'None').catch(() => null)
             : null;
+          if (translationKind && !translationFile) throw new Error('Translated PDF is unavailable');
           translationLoaded = !!translationFile;
           // resolveNativeBookFilePath only reads `book` (it feeds the Rust
           // EPUB prefetch), so it can race the content load instead of

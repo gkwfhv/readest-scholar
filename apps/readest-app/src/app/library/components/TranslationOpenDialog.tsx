@@ -14,25 +14,26 @@ interface TranslationOpenDialogProps {
   translatedBook?: boolean;
   /** True while the translated copy is being downloaded on this device. */
   downloading?: boolean;
+  error?: string;
   onChoose: (choice: 'original' | TranslationOutputKind | 'epub') => void;
   onCancel: () => void;
 }
 
 /**
  * Asked on every open of a book that has a translation, so the choice is never
- * silently remembered. Only the forms the job produced are listed; canceling is
- * the same as opening the original.
+ * silently remembered. Only the forms the job produced are listed.
  */
 const TranslationOpenDialog: React.FC<TranslationOpenDialogProps> = ({
   book,
   kinds,
   translatedBook = false,
   downloading = false,
+  error,
   onChoose,
   onCancel,
 }) => {
   const _ = useTranslation();
-  useKeyDownActions({ onCancel });
+  useKeyDownActions({ onCancel: downloading ? undefined : onCancel });
 
   const label = (kind: TranslationOutputKind) => (kind === 'mono' ? _('Chinese') : _('Bilingual'));
 
@@ -49,7 +50,14 @@ const TranslationOpenDialog: React.FC<TranslationOpenDialogProps> = ({
           {book.title} · {_('This book has a translated copy.')}
         </p>
         {downloading && (
-          <p className='text-base-content/70 mt-2 text-xs'>{_('Downloading translated PDF...')}</p>
+          <p role='status' className='text-base-content/70 mt-2 text-xs'>
+            {_('Downloading translated copy...')}
+          </p>
+        )}
+        {error && (
+          <p role='alert' className='text-error mt-2 text-sm'>
+            {error}
+          </p>
         )}
         <div className='mt-5 flex flex-col gap-2'>
           <button
@@ -83,7 +91,12 @@ const TranslationOpenDialog: React.FC<TranslationOpenDialogProps> = ({
           ))}
         </div>
         <div className='mt-4 flex justify-end'>
-          <button type='button' className='btn btn-ghost btn-sm' onClick={onCancel}>
+          <button
+            type='button'
+            className='btn btn-ghost btn-sm'
+            onClick={onCancel}
+            disabled={downloading}
+          >
             {_('Cancel')}
           </button>
         </div>

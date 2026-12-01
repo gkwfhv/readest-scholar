@@ -59,6 +59,7 @@ export const useOpenBook = ({ setLoading, handleBookDownload }: UseOpenBookOptio
       // destroyed, and there the book is very likely still on the mirror;
       // `makeBookAvailable` below fetches it back instead.
       if (
+        !options?.translation &&
         book.filePath &&
         !isAbsEbook(book) &&
         !book.uploadedAt &&
@@ -77,8 +78,7 @@ export const useOpenBook = ({ setLoading, handleBookDownload }: UseOpenBookOptio
           return;
         }
       }
-      const available = await makeBookAvailable(book);
-      if (!available) return;
+      if (!options?.translation && !(await makeBookAvailable(book))) return;
       const params = new URLSearchParams();
       if (cfi) params.set('cfi', cfi);
       if (cfi && options?.highlightSearchResult) params.set('highlight', 'search');
