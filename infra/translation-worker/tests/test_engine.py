@@ -5,6 +5,7 @@ from engine import (
     SCHOLAR_MAX_COMPLETION_TOKENS,
     apply_completion_token_limit,
     configure_openai_completion_limit,
+    configure_plain_chinese_prompt,
     append_json_response_constraint,
     strengthen_pdf2zh_json_contract,
     unwrap_structured_reply,
@@ -40,6 +41,21 @@ class FallbackReplyTests(unittest.TestCase):
 
 
 class EnginePromptContractTests(unittest.TestCase):
+    def test_plain_pdf_fallback_uses_the_same_chinese_rules_once(self):
+        from translation_style import NATURAL_CHINESE_RULES
+
+        class FakeTranslator:
+            def prompt(self, text):
+                return [{"role": "user", "content": "Output only the translation.\n\n" + text}]
+
+        configure_plain_chinese_prompt(FakeTranslator)
+        configure_plain_chinese_prompt(FakeTranslator)
+        messages = FakeTranslator().prompt("The robot follows the person.")
+        self.assertEqual(messages, [{
+            "role": "user",
+            "content": NATURAL_CHINESE_RULES + "\n\nOutput only the translation.\n\nThe robot follows the person.",
+        }])
+
     def test_json_constraint_is_appended_once_after_the_pdf_input(self):
         template = "input: $json_input_str"
         strengthened = append_json_response_constraint(template)
