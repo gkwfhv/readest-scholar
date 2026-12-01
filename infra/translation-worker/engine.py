@@ -12,6 +12,8 @@ import babeldoc.assets.assets
 from pdf2zh_next.config import ConfigManager
 from pdf2zh_next.high_level import do_translate_async_stream
 
+from translation_style import NATURAL_CHINESE_RULES
+
 
 JSON_RESPONSE_SUFFIX = (
     "\n\n## Final Response Constraint\n"
@@ -44,6 +46,28 @@ def configure_openai_completion_limit(translator_cls=None) -> None:
 
     translator_cls.__init__ = limited_init
     translator_cls._scholar_completion_limit = True
+
+
+def configure_plain_chinese_prompt(translator_cls=None) -> None:
+    """Carry the shared style into pdf2zh's plain fallback translation path."""
+    if translator_cls is None:
+        from pdf2zh_next.translator.translator_impl.openai import OpenAITranslator
+
+        translator_cls = OpenAITranslator
+    if getattr(translator_cls, "_scholar_plain_chinese_prompt", False):
+        return
+
+    original_prompt = translator_cls.prompt
+
+    def styled_prompt(self, text):
+        first, *rest = original_prompt(self, text)
+        return [
+            {**first, "content": NATURAL_CHINESE_RULES + "\n\n" + first["content"]},
+            *rest,
+        ]
+
+    translator_cls.prompt = styled_prompt
+    translator_cls._scholar_plain_chinese_prompt = True
 
 
 THINKING_DISABLE_BODIES = (
@@ -314,6 +338,7 @@ def strengthen_pdf2zh_json_contract() -> None:
 
 async def main() -> int:
     logging.basicConfig(level=logging.WARNING)
+    configure_plain_chinese_prompt()
     configure_openai_completion_limit()
     configure_model_call_probe()
     sanitize_fallback_output()
