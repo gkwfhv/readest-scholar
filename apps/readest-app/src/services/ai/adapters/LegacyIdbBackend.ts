@@ -1,5 +1,6 @@
 import type { BookDoc } from '@/libs/document';
 import { hybridSearch, indexBook as ragIndexBook, isBookIndexed } from '../ragService';
+import { embeddingIndexModelId } from '../embeddingConfig';
 import { aiStore } from '../storage/aiStore';
 import type { AISettings, ScoredChunk } from '../types';
 import type { BackendIndexOptions, RetrievalBackend } from './retrievalBackend';
@@ -20,7 +21,11 @@ export class LegacyIdbBackend implements RetrievalBackend {
   ) {}
 
   isIndexed(bookHash: string): Promise<boolean> {
-    return isBookIndexed(bookHash, this.pdfPageSections);
+    return isBookIndexed(
+      bookHash,
+      this.pdfPageSections,
+      embeddingIndexModelId(this.settings, true),
+    );
   }
 
   async indexBook(

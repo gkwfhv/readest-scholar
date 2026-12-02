@@ -2,12 +2,11 @@ import { isTauriAppPlatform } from '@/services/environment';
 import type { SystemSettings } from '@/types/settings';
 import { clearSecureItem, getSecureItem, setSecureItem } from '@/utils/bridge';
 import { aiUserScope } from './accountScope';
-import type { AISettings } from './types';
+import { AI_CREDENTIAL_FIELDS, type AiCredentialField, type AISettings } from './types';
 
 export const LEGACY_AI_CREDENTIAL_NOTICE_KEY = 'scholar-ai-legacy-key-reentry:v1';
 
-export type AiCredentialField = 'aiGatewayApiKey' | 'openrouterApiKey';
-const FIELDS: readonly AiCredentialField[] = ['aiGatewayApiKey', 'openrouterApiKey'];
+export type { AiCredentialField } from './types';
 
 export function currentAiCredentialScope(): string {
   if (typeof localStorage === 'undefined') return aiUserScope(null);
@@ -26,7 +25,7 @@ function credentialKey(userId: string | null, field: AiCredentialField): string 
 /** Never send secret fields into settings.json, its backup, or settings broadcasts. */
 export function withoutAiCredentials(settings: SystemSettings): SystemSettings {
   const aiSettings = { ...settings.aiSettings };
-  for (const field of FIELDS) delete aiSettings[field];
+  for (const field of AI_CREDENTIAL_FIELDS) delete aiSettings[field];
   delete aiSettings.credentialScope;
   return { ...settings, aiSettings };
 }
@@ -37,7 +36,7 @@ export async function loadNativeAiCredentials(
 ): Promise<Pick<AISettings, AiCredentialField>> {
   if (!isTauriAppPlatform()) return {};
   const credentials: Partial<Pick<AISettings, AiCredentialField>> = {};
-  for (const field of FIELDS) {
+  for (const field of AI_CREDENTIAL_FIELDS) {
     const result = await getSecureItem({ key: credentialKey(userId, field) });
     if (result.error) throw new Error(`OS keychain could not read the ${field} credential`);
     if (result.value) credentials[field] = result.value;

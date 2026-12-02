@@ -112,6 +112,7 @@ docker compose -f compose.yaml -f compose.build.yaml up --build -d
 隔离的、使用新镜像的服务栈中，之后才能修改正在运行的服务。请验证账户登录、对象哈希、图书下载，
 并能从未改动的快照回滚。Silo 当前版本不支持对共享 IAM 后端进行滚动降级；对于既有数据卷，
 `docker compose pull && up -d` 不是安全的迁移方式。
+
 [Scholar 决策记录](../docs/adr/0003-silo-object-storage.md)说明了已测试的边界和回滚流程。
 
 已使用此固定 Silo 版本的部署，可以按以下步骤只升级客户端。拉取较新的客户端镜像不会触及数据库卷，
@@ -132,6 +133,18 @@ docker compose exec db /docker-entrypoint-initdb.d/zz-readest-migrations.sh
 docker compose exec db psql -U supabase_admin -c \
   "INSERT INTO readest_meta.migrations (name) VALUES ('002_add_book_shares.sql') ON CONFLICT DO NOTHING"
 ```
+
+### Scholar 服务端嵌入模型
+
+部署了 BGE-M3 OpenAI 兼容服务的实例，可在原有 Compose 参数后追加
+`-f compose.embedding.yaml`。该覆盖文件将 Web 容器接入既有模型网络。
+`SCHOLAR_EMBEDDING_NETWORK` 和 `SCHOLAR_EMBEDDING_BASE_URL` 可覆盖模型网络
+和内网 API 地址。模型接口须以 `openai/text-embedding-3-small` 为别名返回
+1024 维 BGE-M3 向量。模型端口可只在 Docker 网络内使用。
+
+连接并登录到这个自托管实例后，Scholar 的 OpenAI 兼容设置可将嵌入 Base URL
+和模型留空。客户端会用同步登录会话访问服务器；可继续单独配置聊天提供方。
+若单独填写嵌入 Base URL，客户端使用嵌入 API 密钥访问该地址。
 
 ### 热重载（开发环境）
 

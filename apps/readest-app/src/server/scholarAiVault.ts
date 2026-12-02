@@ -1,7 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 
-export type ScholarAiCredentialKind = 'aiGatewayApiKey' | 'openrouterApiKey';
+export type { AiCredentialField as ScholarAiCredentialKind } from '@/services/ai/types';
+import type { AiCredentialField as ScholarAiCredentialKind } from '@/services/ai/types';
 export interface SealedAiCredential {
   nonce: string;
   ciphertext: string;

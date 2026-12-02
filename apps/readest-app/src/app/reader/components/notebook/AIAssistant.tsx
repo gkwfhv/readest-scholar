@@ -541,7 +541,7 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
       setIsIndexing(false);
       setIndexProgress(null);
     }
-  }, [bookData?.bookDoc, bookHash, aiSettings]);
+  }, [bookData?.bookDoc, bookHash, aiSettings, backend]);
 
   const handleResetIndex = useCallback(() => {
     setResetError(null);
