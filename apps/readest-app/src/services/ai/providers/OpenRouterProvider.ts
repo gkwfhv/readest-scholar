@@ -4,10 +4,11 @@ import type { AIProvider, AISettings, AIProviderName } from '../types';
 import { aiLogger } from '../logger';
 import { AI_TIMEOUTS } from '../utils/retry';
 import { getAIFetch } from '../utils/httpFetch';
+import { DEFAULT_OPENAI_EMBEDDING_MODEL, usesScholarEmbedding } from '../embeddingConfig';
+import { createScholarEmbeddingModel } from './ScholarEmbedding';
 
 const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
 const DEFAULT_MODEL = 'openai/gpt-4o-mini';
-const DEFAULT_EMBEDDING_MODEL = 'openai/text-embedding-3-small';
 
 /**
  * Provider for any OpenAI-compatible /v1/chat/completions endpoint, with
@@ -66,8 +67,29 @@ export class OpenRouterProvider implements AIProvider {
   }
 
   getEmbeddingModel(): EmbeddingModel {
-    const modelId = this.settings.openrouterEmbeddingModel || DEFAULT_EMBEDDING_MODEL;
-    return this.client.textEmbeddingModel(modelId);
+    if (usesScholarEmbedding(this.settings)) return createScholarEmbeddingModel();
+    const modelId =
+      this.settings.openrouterEmbeddingModel?.trim() || DEFAULT_OPENAI_EMBEDDING_MODEL;
+    const baseUrl = this.settings.openrouterEmbeddingBaseUrl?.trim();
+    const apiKey = this.settings.openrouterEmbeddingApiKey?.trim();
+    if (!baseUrl && !apiKey) return this.client.textEmbeddingModel(modelId);
+
+    const url = new URL(baseUrl || this.baseUrl);
+    if (
+      !['http:', 'https:'].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      throw new Error('Enter a valid HTTP(S) embedding Base URL without credentials or a query.');
+    }
+    return createOpenAICompatible({
+      name: 'openai-compatible-embedding',
+      baseURL: url.href.replace(/\/+$/, ''),
+      apiKey: apiKey || undefined,
+      fetch: this.httpFetch,
+    }).textEmbeddingModel(modelId);
   }
 
   async isAvailable(): Promise<boolean> {

@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { createSupabaseAdminClient } from '@/utils/supabase';
 import { validateUserAndToken } from '@/utils/access';
+import { isAiCredentialField } from '@/services/ai/types';
 import {
   openAiCredential,
   readAiVaultKey,
@@ -8,11 +9,6 @@ import {
   type ScholarAiCredentialKind,
   type SealedAiCredential,
 } from '@/server/scholarAiVault';
-
-const KINDS: readonly ScholarAiCredentialKind[] = ['aiGatewayApiKey', 'openrouterApiKey'];
-function isKind(value: unknown): value is ScholarAiCredentialKind {
-  return typeof value === 'string' && KINDS.includes(value as ScholarAiCredentialKind);
-}
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   res.setHeader('Cache-Control', 'no-store');
@@ -24,7 +20,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   if (req.method === 'PUT') {
     const { kind, value } = req.body ?? {};
-    if (!isKind(kind) || typeof value !== 'string' || value.length > 4096 || value.includes('\0')) {
+    if (
+      !isAiCredentialField(kind) ||
+      typeof value !== 'string' ||
+      value.length > 4096 ||
+      value.includes('\0')
+    ) {
       return res.status(400).json({ error: 'Invalid AI credential' });
     }
   }
@@ -45,7 +46,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const credentials: Partial<Record<ScholarAiCredentialKind, string>> = {};
     try {
       for (const row of data ?? []) {
-        if (!isKind(row.kind)) throw new Error('Invalid AI credential kind');
+        if (!isAiCredentialField(row.kind)) throw new Error('Invalid AI credential kind');
         const envelope: SealedAiCredential = {
           nonce: row.nonce,
           ciphertext: row.ciphertext,

@@ -19,9 +19,10 @@ import {
   LEGACY_AI_CREDENTIAL_NOTICE_KEY,
   saveNativeAiCredential,
 } from '@/services/ai/nativeCredentials';
-import type { AISettings, AIProviderName } from '@/services/ai/types';
+import { isAiCredentialField, type AISettings, type AIProviderName } from '@/services/ai/types';
+import { usesScholarEmbedding } from '@/services/ai/embeddingConfig';
 import { exportReedyMetricsBundle } from '@/services/reedy/instrumentation';
-import { isTauriAppPlatform } from '@/services/environment';
+import { isScholarReleaseBundle, isTauriAppPlatform } from '@/services/environment';
 import { BoxedList, SettingLabel, SettingsRow, SettingsSwitchRow } from './primitives';
 
 type ConnectionStatus = 'idle' | 'testing' | 'success' | 'chat-only' | 'error';
@@ -105,11 +106,19 @@ const AIPanel: React.FC = () => {
   const [openrouterEmbeddingModel, setOpenrouterEmbeddingModel] = useState(
     aiSettings.openrouterEmbeddingModel ?? '',
   );
+  const [embeddingUrl, setEmbeddingUrl] = useState(aiSettings.openrouterEmbeddingBaseUrl ?? '');
+  const [embeddingKey, setEmbeddingKey] = useState(aiSettings.openrouterEmbeddingApiKey ?? '');
   const [spoilerProtection, setSpoilerProtection] = useState(aiSettings.spoilerProtection);
   useEffect(() => {
     setGatewayKey(aiSettings.aiGatewayApiKey ?? '');
     setOpenrouterKey(aiSettings.openrouterApiKey ?? '');
-  }, [aiSettings.aiGatewayApiKey, aiSettings.openrouterApiKey, user?.id]);
+    setEmbeddingKey(aiSettings.openrouterEmbeddingApiKey ?? '');
+  }, [
+    aiSettings.aiGatewayApiKey,
+    aiSettings.openrouterApiKey,
+    aiSettings.openrouterEmbeddingApiKey,
+    user?.id,
+  ]);
 
   const [openrouterModels, setOpenrouterModels] = useState<OpenRouterModelInfo[]>([]);
   const [openrouterFetchingModels, setOpenrouterFetchingModels] = useState(false);
@@ -152,7 +161,7 @@ const AIPanel: React.FC = () => {
 
   const saveAiSetting = useCallback(
     async (key: keyof AISettings, value: AISettings[keyof AISettings]) => {
-      if (key === 'aiGatewayApiKey' || key === 'openrouterApiKey') {
+      if (isAiCredentialField(key)) {
         try {
           const owner = user?.id ?? null;
           if (isTauriAppPlatform()) {
@@ -179,11 +188,12 @@ const AIPanel: React.FC = () => {
       if (!currentSettings) return;
       const currentAiSettings: AISettings = currentSettings.aiSettings ?? DEFAULT_AI_SETTINGS;
       const newAiSettings: AISettings = { ...currentAiSettings, [key]: value };
-      if (key === 'aiGatewayApiKey' || key === 'openrouterApiKey') {
+      if (isAiCredentialField(key)) {
         newAiSettings.credentialScope = aiUserScope(user?.id ?? null);
       }
       const newSettings = { ...currentSettings, aiSettings: newAiSettings };
 
+      settingsRef.current = newSettings;
       setSettings(newSettings);
       await saveSettings(envConfig, newSettings);
     },
@@ -324,6 +334,14 @@ const AIPanel: React.FC = () => {
 
   useEffect(() => {
     if (!isMounted.current) return;
+    if (embeddingUrl !== (aiSettings.openrouterEmbeddingBaseUrl ?? '')) {
+      void saveAiSetting('openrouterEmbeddingBaseUrl', embeddingUrl);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [embeddingUrl]);
+
+  useEffect(() => {
+    if (!isMounted.current) return;
     if (spoilerProtection !== aiSettings.spoilerProtection) {
       saveAiSetting('spoilerProtection', spoilerProtection);
     }
@@ -424,6 +442,8 @@ const AIPanel: React.FC = () => {
         openrouterBaseUrl: openrouterUrl,
         openrouterModel,
         openrouterEmbeddingModel,
+        openrouterEmbeddingBaseUrl: embeddingUrl,
+        openrouterEmbeddingApiKey: embeddingKey,
       };
       const aiProvider = getAIProvider(testSettings);
       const isHealthy = await aiProvider.healthCheck();
@@ -441,7 +461,16 @@ const AIPanel: React.FC = () => {
         await verifyEmbeddingModel(aiProvider);
         setConnectionStatus('success');
       } catch (error) {
-        if (provider !== 'openrouter' || openrouterEmbeddingModel) throw error;
+        if (provider !== 'openrouter' || embeddingUrl.trim() || openrouterEmbeddingModel.trim()) {
+          throw error;
+        }
+        if (usesScholarEmbedding(testSettings)) {
+          setErrorMessage(
+            _(
+              'Chat connected. Server embedding is unavailable. Check your Readest Scholar connection and sign-in.',
+            ),
+          );
+        }
         setConnectionStatus('chat-only');
       }
     } catch (error) {
@@ -781,14 +810,48 @@ const AIPanel: React.FC = () => {
 
           {/* Chat and embedding IDs may be absent from /models on a compatible proxy. */}
           <div className='flex flex-col gap-2 pe-4 py-3'>
+            <SettingLabel>{_('Embedding Base URL')}</SettingLabel>
+            <input
+              aria-label={_('Embedding Base URL')}
+              type='text'
+              className='input input-sm w-full'
+              value={embeddingUrl}
+              onChange={(e) => setEmbeddingUrl(e.target.value)}
+              placeholder='https://example.com/v1'
+              disabled={!enabled}
+            />
+          </div>
+          <div className='flex flex-col gap-2 pe-4 py-3'>
+            <SettingLabel>{_('Embedding API Key')}</SettingLabel>
+            <input
+              aria-label={_('Embedding API Key')}
+              type='password'
+              className='input input-sm w-full'
+              autoComplete='off'
+              value={embeddingKey}
+              onChange={(e) => setEmbeddingKey(e.target.value)}
+              onBlur={() => {
+                if (embeddingKey !== (aiSettings.openrouterEmbeddingApiKey ?? '')) {
+                  void saveAiSetting('openrouterEmbeddingApiKey', embeddingKey);
+                }
+              }}
+              disabled={!enabled || (!isTauriAppPlatform() && !user)}
+            />
+          </div>
+          <div className='flex flex-col gap-2 pe-4 py-3'>
             <SettingLabel>{_('Embedding Model')}</SettingLabel>
             <input
+              aria-label={_('Embedding Model')}
               type='text'
-              list='openrouter-embedding-model-options'
+              list={embeddingUrl.trim() ? undefined : 'openrouter-embedding-model-options'}
               className='input input-sm w-full'
               value={openrouterEmbeddingModel}
               onChange={(e) => setOpenrouterEmbeddingModel(e.target.value)}
-              placeholder='openai/text-embedding-3-small'
+              placeholder={
+                !isScholarReleaseBundle() || embeddingUrl.trim()
+                  ? 'openai/text-embedding-3-small'
+                  : undefined
+              }
               disabled={!enabled}
             />
             <datalist id='openrouter-embedding-model-options'>
@@ -797,7 +860,11 @@ const AIPanel: React.FC = () => {
               ))}
             </datalist>
             <span className='text-base-content/60 text-xs'>
-              {_('Leave blank to try the default embedding model at this Base URL.')}
+              {isScholarReleaseBundle()
+                ? _(
+                    'Leave the embedding Base URL and model blank to use your connected Readest Scholar server.',
+                  )
+                : _('Leave blank to try the default embedding model at this Base URL.')}
             </span>
           </div>
         </BoxedList>
@@ -906,9 +973,10 @@ const AIPanel: React.FC = () => {
             {connectionStatus === 'chat-only' && (
               <span role='status' className='text-warning flex items-center gap-1 text-sm'>
                 <PiWarningCircle className='size-4 shrink-0' aria-hidden='true' />
-                {_(
-                  'Chat connected. For semantic search, use a Base URL or model that supports embeddings.',
-                )}
+                {errorMessage ||
+                  _(
+                    'Chat connected. For semantic search, use a Base URL or model that supports embeddings.',
+                  )}
               </span>
             )}
             {connectionStatus === 'error' && (

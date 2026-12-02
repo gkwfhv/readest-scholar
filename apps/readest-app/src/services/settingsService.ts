@@ -27,6 +27,7 @@ import {
   DEFAULT_VIEW_SETTINGS_CONFIG,
 } from './constants';
 import { DEFAULT_AI_SETTINGS } from './ai/constants';
+import { AI_CREDENTIAL_FIELDS } from './ai/types';
 import { aiUserScope } from './ai/accountScope';
 import { loadWebAiCredentials } from './ai/webCredentials';
 import {
@@ -174,14 +175,12 @@ export async function loadSettings(ctx: Context): Promise<SystemSettings> {
   // Older builds placed keys in the shared local settings file, whose
   // account owner cannot be established. Remove them instead of silently
   // giving one account another account's credential.
-  let hadPlaintextKey = !!(
-    settings.aiSettings.aiGatewayApiKey || settings.aiSettings.openrouterApiKey
-  );
+  let hadPlaintextKey = AI_CREDENTIAL_FIELDS.some((field) => !!settings.aiSettings[field]);
   try {
     const backup = await ctx.fs.readFile(`${SETTINGS_FILENAME}.bak`, 'Settings', 'text');
     hadPlaintextKey ||=
       typeof backup === 'string' &&
-      (backup.includes('"aiGatewayApiKey"') || backup.includes('"openrouterApiKey"'));
+      AI_CREDENTIAL_FIELDS.some((field) => backup.includes(`"${field}"`));
   } catch {
     // No backup exists yet.
   }

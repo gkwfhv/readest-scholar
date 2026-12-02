@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { createServer, type Server } from 'node:http';
 import { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { embed, generateText } from 'ai';
 import { DEFAULT_AI_SETTINGS } from '@/services/ai/constants';
 import { verifyEmbeddingModel } from '@/services/ai/embeddingPreflight';
@@ -10,12 +10,24 @@ import {
   OpenRouterProvider,
 } from '@/services/ai/providers/OpenRouterProvider';
 
+const session = vi.hoisted(() => ({ scholar: false, apiBase: '', token: 'sync-session-token' }));
+vi.mock('@/services/environment', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/environment')>()),
+  isScholarReleaseBundle: () => session.scholar,
+  getAPIBaseUrl: () => session.apiBase,
+}));
+vi.mock('@/services/runtimeConfig', () => ({
+  getRuntimeConfig: () => ({ selfHosted: session.scholar, apiBaseUrl: session.apiBase }),
+}));
+vi.mock('@/utils/access', () => ({ getAccessToken: async () => session.token }));
+
 interface RequestRecord {
   path: string;
   authorization: string | undefined;
   model: string | undefined;
 }
 const records: RequestRecord[] = [];
+const scholarVector = Array.from({ length: 1024 }, () => 0.25);
 let server: Server;
 let baseUrl: string;
 
@@ -34,7 +46,9 @@ beforeAll(async () => {
     response.setHeader('Content-Type', 'application/json');
     if (request.url === '/v1/models') {
       response.end(JSON.stringify({ data: [{ id: 'custom-chat' }, { id: 'custom-embed' }] }));
-    } else if (request.url === '/v1/embeddings') {
+    } else if (request.url === '/api/scholar/ai/embeddings') {
+      response.end(JSON.stringify({ embeddings: [scholarVector] }));
+    } else if (request.url === '/v1/embeddings' || request.url === '/custom/v1/embeddings') {
       response.end(
         JSON.stringify({
           object: 'list',
@@ -78,6 +92,7 @@ afterAll(async () => {
 describe('OpenAI-compatible HTTP integration', () => {
   beforeEach(() => {
     records.length = 0;
+    session.scholar = false;
   });
 
   it('uses configured model IDs and bearer key for models, embeddings and chat', async () => {
@@ -130,6 +145,43 @@ describe('OpenAI-compatible HTTP integration', () => {
         authorization: 'Bearer synthetic-test-key',
         model: 'openai/text-embedding-3-small',
       },
+    ]);
+  });
+
+  it('uses the configured Scholar synchronization API and session with blank embedding settings', async () => {
+    session.scholar = true;
+    session.apiBase = baseUrl.replace('/v1', '/api');
+    const provider = new OpenRouterProvider({
+      ...DEFAULT_AI_SETTINGS,
+      provider: 'openrouter',
+      openrouterBaseUrl: baseUrl,
+      openrouterApiKey: 'synthetic-chat-key',
+    });
+    expect(
+      (await embed({ model: provider.getEmbeddingModel(), value: 'document' })).embedding,
+    ).toEqual(scholarVector);
+    expect(records).toEqual([
+      { path: '/api/scholar/ai/embeddings', authorization: 'Bearer sync-session-token' },
+    ]);
+  });
+
+  it('sends only the dedicated key to the independently configured embedding endpoint', async () => {
+    const settings = {
+      ...DEFAULT_AI_SETTINGS,
+      provider: 'openrouter' as const,
+      openrouterBaseUrl: baseUrl,
+      openrouterApiKey: 'synthetic-chat-key',
+      openrouterEmbeddingBaseUrl: baseUrl.replace('/v1', '/custom/v1'),
+      openrouterEmbeddingModel: 'custom-embed',
+    };
+    await verifyEmbeddingModel(
+      new OpenRouterProvider({ ...settings, openrouterEmbeddingApiKey: 'embedding-key' }),
+    );
+    await verifyEmbeddingModel(new OpenRouterProvider(settings));
+
+    expect(records.map(({ path, authorization }) => [path, authorization])).toEqual([
+      ['/custom/v1/embeddings', 'Bearer embedding-key'],
+      ['/custom/v1/embeddings', undefined],
     ]);
   });
 });

@@ -2,6 +2,17 @@ import type { LanguageModel, EmbeddingModel } from 'ai';
 
 export type AIProviderName = 'ollama' | 'ai-gateway' | 'openrouter';
 
+export const AI_CREDENTIAL_FIELDS = [
+  'aiGatewayApiKey',
+  'openrouterApiKey',
+  'openrouterEmbeddingApiKey',
+] as const;
+export type AiCredentialField = (typeof AI_CREDENTIAL_FIELDS)[number];
+
+export function isAiCredentialField(value: unknown): value is AiCredentialField {
+  return AI_CREDENTIAL_FIELDS.some((field) => field === value);
+}
+
 export interface AIProvider {
   id: AIProviderName;
   name: string;
@@ -33,6 +44,8 @@ export interface AISettings {
   openrouterBaseUrl?: string;
   openrouterModel?: string;
   openrouterEmbeddingModel?: string;
+  openrouterEmbeddingBaseUrl?: string;
+  openrouterEmbeddingApiKey?: string;
 
   /**
    * OpenAI-compatible endpoint used ONLY for server-side PDF translation.

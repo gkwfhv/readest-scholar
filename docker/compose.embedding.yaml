@@ -1,0 +1,12 @@
+services:
+  client:
+    environment:
+      SCHOLAR_EMBEDDING_BASE_URL: ${SCHOLAR_EMBEDDING_BASE_URL:-http://embedding:11434/v1}
+    networks:
+      default: {}
+      scholar-embedding: {}
+
+networks:
+  scholar-embedding:
+    external: true
+    name: ${SCHOLAR_EMBEDDING_NETWORK:-scholar-ai-gateway_default}
