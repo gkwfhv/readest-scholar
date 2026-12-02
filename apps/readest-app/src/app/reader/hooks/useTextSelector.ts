@@ -7,6 +7,7 @@ import { useBookDataStore } from '@/store/bookDataStore';
 import { getOSPlatform } from '@/utils/misc';
 import { eventDispatcher } from '@/utils/event';
 import { LONG_HOLD_THRESHOLD } from '@/services/constants';
+import { isScholarReleaseBundle } from '@/services/environment';
 import { setSelectionSuppressed } from '@/utils/bridge';
 import { LINK_TOUCH_HOLD_CLASS, TEXT_SELECTED_CLASS } from '@/utils/style';
 import {
@@ -46,8 +47,8 @@ import { getContextMenuImage } from '../utils/iframeEventHandlers';
 // page-turn gestures, so the highlight must not engage on pointer-down or it
 // swallows the tap/swipe (an Android tap-to-paginate regression). It only engages
 // after the finger has held still on the text for this long; a tap releases first
-// and a swipe moves first, so both fall through to pagination. Mouse input is not
-// gated — a click vs. a press-drag is already unambiguous.
+// and a swipe moves first, so both fall through to pagination. Scholar leaves
+// primary mouse drags for text selection, even with the quick action enabled.
 const INSTANT_HOLD_MS = 300;
 // Movement past this many CSS px during the hold means the user is swiping, not
 // settling in to highlight, so the pending engagement is cancelled.
@@ -276,6 +277,9 @@ export const useTextSelector = (
       index: first.index,
       segments: parts.length > 1 ? parts : undefined,
       handlesSuppressed,
+      ...(!handlesSuppressed && lastPointerType.current === 'mouse'
+        ? { requiresContextMenu: true }
+        : {}),
     });
     return true;
   };
@@ -543,6 +547,9 @@ export const useTextSelector = (
       range,
       index,
       handlesSuppressed,
+      ...(!handlesSuppressed && lastPointerType.current === 'mouse' && !appService?.isMobile
+        ? { requiresContextMenu: true }
+        : {}),
     });
   };
 
@@ -716,6 +723,7 @@ export const useTextSelector = (
   };
 
   const handlePointerDown = (doc: Document, index: number, ev: PointerEvent) => {
+    if (ev.pointerType === 'mouse' && ev.button === 2) return;
     beginSelectionDrag();
     lastPointerType.current = ev.pointerType;
     const isTouchPress = ev.pointerType === 'touch' || ev.pointerType === 'pen';
@@ -731,7 +739,7 @@ export const useTextSelector = (
     clearCrossDoc();
     dragAnchorRef.current = null;
 
-    if (isInstantAnnotationEnabled()) {
+    if (isInstantAnnotationEnabled() && (ev.pointerType !== 'mouse' || !isScholarReleaseBundle())) {
       const eligible = handleInstantAnnotationPointerDown(doc, index, ev);
       if (!eligible) return;
       const isTouch = ev.pointerType === 'touch' || ev.pointerType === 'pen';
@@ -771,6 +779,12 @@ export const useTextSelector = (
       doubleClickEnabled && ev.button === 0 && ev.detail === 2
         ? { x: ev.clientX, y: ev.clientY, moved: false }
         : null;
+  };
+
+  const handleSelectionKeyDown = (ev: KeyboardEvent) => {
+    if (ev.shiftKey && /^(?:Arrow|Home|End|Page)/.test(ev.key)) {
+      lastPointerType.current = 'keyboard';
+    }
   };
 
   const handlePointerMove = (doc: Document, index: number, ev: PointerEvent) => {
@@ -1016,6 +1030,7 @@ export const useTextSelector = (
   };
 
   const handlePointerUp = async (doc: Document, index: number, ev?: PointerEvent) => {
+    if (ev?.pointerType === 'mouse' && ev.button === 2) return;
     isPointerDown.current = false;
     cancelImageHold();
     doc.documentElement.classList.remove(LINK_TOUCH_HOLD_CLASS);
@@ -1353,6 +1368,7 @@ export const useTextSelector = (
     handleTouchEnd,
     handleTouchCancel,
     handleMouseDown,
+    handleSelectionKeyDown,
     handlePointerDown,
     handlePointerMove,
     handleNativeTouchMove,
