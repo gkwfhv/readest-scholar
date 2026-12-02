@@ -53,6 +53,14 @@ beforeEach(() => {
 });
 
 describe('legacy PDF index page-number migration', () => {
+  it('uses keyword search until a book is indexed with the currently selected model', async () => {
+    store.getMeta.mockResolvedValue({ ...oldMeta, pageNumberScheme: 'pdf-section' });
+    expect(await isBookIndexed('pdf', true, 'scholar/bge-m3')).toBe(false);
+    await hybridSearch('pdf', 'query', { ...settings, ollamaEmbeddingModel: 'another-model' });
+    expect(embedMock).not.toHaveBeenCalled();
+    expect(store.hybridSearch).toHaveBeenCalledWith('pdf', null, 'query', 10, undefined);
+  });
+
   it('rejects a character-estimated index for PDF but retains it for books', async () => {
     store.getMeta.mockResolvedValue(oldMeta);
     expect(await isBookIndexed('pdf', true)).toBe(false);

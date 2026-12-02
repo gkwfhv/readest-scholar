@@ -1,5 +1,6 @@
 import { embed, embedMany } from 'ai';
 import { getAIProvider } from '@/services/ai/providers';
+import { embeddingIndexModelId } from '@/services/ai/embeddingConfig';
 import type { AISettings } from '@/services/ai/types';
 import type { ChatModel } from './ChatModel';
 import type { EmbeddingModel } from './EmbeddingModel';
@@ -21,7 +22,7 @@ export function createReedyModels(settings: AISettings): ReedyModels {
     chat: adaptChatModel(provider.getModel(), chatModelIdFor(settings)),
     embedding: adaptEmbeddingModel(
       provider.getEmbeddingModel(),
-      embeddingModelIdFor(settings),
+      embeddingIndexModelId(settings),
       settings,
     ),
   };
@@ -163,15 +164,4 @@ function adaptEmbeddingModel(
       return embeddings;
     },
   };
-}
-
-function embeddingModelIdFor(settings: AISettings): string {
-  switch (settings.provider) {
-    case 'ollama':
-      return settings.ollamaEmbeddingModel || 'nomic-embed-text';
-    case 'ai-gateway':
-      return settings.aiGatewayEmbeddingModel || 'openai/text-embedding-3-small';
-    case 'openrouter':
-      return settings.openrouterEmbeddingModel || 'openai/text-embedding-3-small';
-  }
 }

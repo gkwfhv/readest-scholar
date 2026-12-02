@@ -13,6 +13,7 @@ import {
 } from '@/services/reedy/instrumentation';
 import type { DatabaseService } from '@/types/database';
 import { getAIProvider } from '../providers';
+import { embeddingIndexModelId } from '../embeddingConfig';
 import type { AISettings, EmbeddingProgress } from '../types';
 import type { BackendIndexOptions, RetrievalBackend } from './retrievalBackend';
 import type { ReedySourceStore } from './reedySourceStore';
@@ -74,7 +75,10 @@ export class ReedyBackend implements RetrievalBackend {
   async isIndexed(bookHash: string): Promise<boolean> {
     const { reedy } = await this.reedyReady;
     const meta = await reedy.getBookMeta(bookHash);
-    return meta?.indexingStatus === 'indexed' || meta?.indexingStatus === 'empty_index';
+    return (
+      meta?.indexingStatus === 'empty_index' ||
+      (meta?.indexingStatus === 'indexed' && meta.embeddingModel === this.model.id)
+    );
   }
 
   async indexBook(
@@ -211,7 +215,7 @@ function randomSessionId(): string {
 function adaptEmbeddingModel(settings: AISettings): ReedyEmbeddingModel {
   const provider = getAIProvider(settings);
   const vercelModel = provider.getEmbeddingModel();
-  const id = embeddingModelIdFor(settings);
+  const id = embeddingIndexModelId(settings);
   const batchSize = settings.provider === 'ollama' ? 4 : 16;
 
   // Cache the dim after the first round-trip so we don't re-probe per batch.
@@ -248,17 +252,6 @@ function adaptEmbeddingModel(settings: AISettings): ReedyEmbeddingModel {
       return embeddings;
     },
   };
-}
-
-function embeddingModelIdFor(settings: AISettings): string {
-  switch (settings.provider) {
-    case 'ollama':
-      return settings.ollamaEmbeddingModel || 'nomic-embed-text';
-    case 'ai-gateway':
-      return settings.aiGatewayEmbeddingModel || 'openai/text-embedding-3-small';
-    case 'openrouter':
-      return settings.openrouterEmbeddingModel || 'openai/text-embedding-3-small';
-  }
 }
 
 export { DEFAULT_TOP_K };

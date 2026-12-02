@@ -2,6 +2,18 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_AI_SETTINGS } from '@/services/ai/constants';
 
+const initialSettings = {
+  aiSettings: {
+    ...DEFAULT_AI_SETTINGS,
+    enabled: true,
+    provider: 'openrouter',
+    openrouterApiKey: 'synthetic-key',
+    openrouterBaseUrl: 'https://example.test/v1',
+    openrouterModel: 'private-chat-model',
+    openrouterEmbeddingModel: 'private-embedding-model',
+  },
+};
+
 const mocks = vi.hoisted(() => ({
   fetchModels: vi.fn(async () => [{ id: 'embedding-first' }, { id: 'chat-second' }]),
   healthCheck: vi.fn(async () => true),
@@ -11,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   saveNativeCredential: vi.fn(async () => {}),
   saveWebCredential: vi.fn(async () => {}),
   native: false,
+  scholar: false,
 }));
 
 vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => (text: string) => text }));
@@ -22,17 +35,7 @@ vi.mock('@/context/EnvContext', () => ({
 }));
 vi.mock('@/store/settingsStore', () => ({
   useSettingsStore: () => ({
-    settings: {
-      aiSettings: {
-        ...DEFAULT_AI_SETTINGS,
-        enabled: true,
-        provider: 'openrouter',
-        openrouterApiKey: 'synthetic-key',
-        openrouterBaseUrl: 'https://example.test/v1',
-        openrouterModel: 'private-chat-model',
-        openrouterEmbeddingModel: 'private-embedding-model',
-      },
-    },
+    settings: initialSettings,
     saveSettings: mocks.saveSettings,
     setSettings: mocks.setSettings,
   }),
@@ -46,7 +49,10 @@ vi.mock('@/services/ai/providers', () => ({
 vi.mock('@/services/ai/embeddingPreflight', () => ({
   verifyEmbeddingModel: mocks.verifyEmbeddingModel,
 }));
-vi.mock('@/services/environment', () => ({ isTauriAppPlatform: () => mocks.native }));
+vi.mock('@/services/environment', () => ({
+  isTauriAppPlatform: () => mocks.native,
+  isScholarReleaseBundle: () => mocks.scholar,
+}));
 vi.mock('@/services/ai/webCredentials', () => ({ saveWebAiCredential: mocks.saveWebCredential }));
 vi.mock('@/services/ai/nativeCredentials', () => ({
   LEGACY_AI_CREDENTIAL_NOTICE_KEY: 'scholar-ai-legacy-key-reentry:v1',
@@ -60,6 +66,7 @@ describe('OpenAI-compatible model settings', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.native = false;
+    mocks.scholar = false;
     localStorage.setItem('user', JSON.stringify({ id: 'alice' }));
     mocks.fetchModels.mockResolvedValue([{ id: 'embedding-first' }, { id: 'chat-second' }]);
   });
@@ -109,6 +116,34 @@ describe('OpenAI-compatible model settings', () => {
     expect(mocks.setSettings).not.toHaveBeenCalledWith(
       expect.objectContaining({
         aiSettings: expect.objectContaining({ openrouterModel: 'embedding-first' }),
+      }),
+    );
+  });
+
+  it('persists the separate embedding key to the keychain and keeps the two endpoint settings', async () => {
+    mocks.native = true;
+    render(<AIPanel />);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Embedding Base URL' }), {
+      target: { value: 'https://embedding.example.test/v1' },
+    });
+    const key = screen.getByLabelText('Embedding API Key');
+    fireEvent.change(key, { target: { value: 'embedding-only-key' } });
+    fireEvent.blur(key);
+    await waitFor(() =>
+      expect(mocks.saveNativeCredential).toHaveBeenCalledWith(
+        'alice',
+        'openrouterEmbeddingApiKey',
+        'embedding-only-key',
+      ),
+    );
+    expect(mocks.setSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        aiSettings: expect.objectContaining({
+          openrouterBaseUrl: 'https://example.test/v1',
+          openrouterEmbeddingBaseUrl: 'https://embedding.example.test/v1',
+          openrouterApiKey: 'synthetic-key',
+          openrouterEmbeddingApiKey: 'embedding-only-key',
+        }),
       }),
     );
   });
