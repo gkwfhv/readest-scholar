@@ -18,6 +18,7 @@ COPY infra/translation-worker/worker.py /app/worker.py
 COPY infra/translation-worker/engine.py /app/engine.py
 COPY infra/translation-worker/book_pipeline.py /app/book_pipeline.py
 COPY infra/translation-worker/translation_style.py /app/translation_style.py
+COPY infra/translation-worker/pdf_translation_quality.py /app/pdf_translation_quality.py
 COPY infra/staging/warmup-translation-assets.py /app/warmup-assets.py
 RUN mkdir -p /assets && chown -R 1000:1000 /app /assets
 USER 1000:1000

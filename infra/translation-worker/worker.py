@@ -9,6 +9,7 @@ import re
 import sys
 from pathlib import Path
 
+from pdf_translation_quality import untranslated_pdf_pages
 from translation_style import NATURAL_CHINESE_RULES
 
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
@@ -323,6 +324,7 @@ def count_raw_style_markers(content: bytes) -> int:
 
 def inspect_output(
     path: Path, source_sha256: str, source_pages: int, source_content: bytes,
+    *, kind: str = "mono",
 ) -> dict[str, int | str]:
     if path.is_symlink() or not path.is_file():
         raise JobFailure("missing_output")
@@ -343,6 +345,17 @@ def inspect_output(
             flush=True,
         )
         raise JobFailure("invalid_translation_markup")
+    try:
+        incomplete_pages = untranslated_pdf_pages(source_content, content, kind)
+    except Exception as exc:
+        raise JobFailure("invalid_output_pdf") from exc
+    if incomplete_pages:
+        print(
+            f"translation output retains source prose on pages {incomplete_pages[:20]} "
+            f"({len(incomplete_pages)} pages total)",
+            flush=True,
+        )
+        raise JobFailure("incomplete_translation")
     return {"sha256": digest, "fileSize": len(content), "pageCount": pages}
 
 
@@ -923,7 +936,7 @@ def process_job(job, db: Database, s3, *, bucket: str, base_url: str,
             outputs = []
             for kind in kinds:
                 path = find_output(output_dir, kind)
-                metadata = inspect_output(path, job["source_sha256"], pages, content)
+                metadata = inspect_output(path, job["source_sha256"], pages, content, kind=kind)
                 key = output_key(str(job["user_id"]), str(job["id"]), kind)
                 data = path.read_bytes()
                 s3.put_object(
