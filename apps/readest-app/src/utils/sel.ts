@@ -49,6 +49,8 @@ export interface TextSelection {
   // Native Android selection handles were suppressed for this selection
   // (Blink hyphen bounds bug, issue #1553) — the app draws its own handles.
   handlesSuppressed?: boolean;
+  // A mouse drag selects text without activating the annotation toolbar.
+  requiresContextMenu?: boolean;
   // The instant quick action has already run on this selection (#6213): the
   // dictionary lookup consumed it and handed it back when it closed. Set so the
   // republishes that follow — a highlight stamping `annotated`, say — are not
@@ -227,11 +229,10 @@ export const getRangeTextStyleInWebview = (range: Range): RangeTextStyle | null 
   };
 };
 
-export const isPointerInsideSelection = (selection: Selection, ev: PointerEvent) => {
+export const isPointerInsideSelection = (selection: Selection, ev: MouseEvent, padding = 50) => {
   if (selection.rangeCount === 0) return false;
   const range = selection.getRangeAt(0);
   const rects = range.getClientRects();
-  const padding = 50;
   for (let i = 0; i < rects.length; i++) {
     const rect = rects[i]!;
     if (

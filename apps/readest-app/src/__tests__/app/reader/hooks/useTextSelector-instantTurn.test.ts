@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   },
   appService: { isAndroidApp: false, isMobile: false },
   osPlatform: 'macos',
+  scholar: false,
   viewSettings: { scrolled: false } as { scrolled: boolean; vertical?: boolean },
   instant: {
     move: vi.fn(() => true),
@@ -28,6 +29,10 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@/context/EnvContext', () => ({
   useEnv: () => ({ appService: h.appService }),
+}));
+vi.mock('@/services/environment', async (importActual) => ({
+  ...(await importActual<typeof import('@/services/environment')>()),
+  isScholarReleaseBundle: () => h.scholar,
 }));
 vi.mock('@/store/readerStore', () => ({
   useReaderStore: () => ({
@@ -132,6 +137,7 @@ beforeEach(() => {
   document.body.appendChild(cell);
   h.appService = { isAndroidApp: false, isMobile: false };
   h.osPlatform = 'macos';
+  h.scholar = false;
   h.viewSettings = { scrolled: false };
   h.view.renderer.scrollLocked = false;
   h.instant.move.mockImplementation(() => true);
@@ -145,6 +151,15 @@ afterEach(() => {
 });
 
 describe('useTextSelector cross-page instant highlight (corner auto-turn)', () => {
+  test('Scholar leaves a primary mouse drag available for text selection', () => {
+    h.scholar = true;
+    const { result } = setup();
+    const event = mouseDown(100, 900);
+    result.current.handlePointerDown(doc, 0, event);
+    expect(result.current.isInstantAnnotating.current).toBe(false);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  });
+
   test('engages instant annotating on a mouse press', () => {
     const { result } = setup();
     result.current.handlePointerDown(doc, 0, mouseDown(100, 900));

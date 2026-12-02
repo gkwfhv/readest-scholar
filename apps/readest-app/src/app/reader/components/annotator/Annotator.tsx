@@ -49,6 +49,7 @@ import {
   getRangeTextStyleInWebview,
   getTextFromRange,
   getRenderedRunsFromRange,
+  isPointerInsideSelection,
 } from '@/utils/sel';
 import { getPopupBounds, offsetPosition } from '@/utils/insets';
 import { eventDispatcher } from '@/utils/event';
@@ -202,6 +203,9 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
   const containerRef = React.useRef<HTMLDivElement>(null);
 
   const [selection, setSelection] = useState<TextSelection | null>(null);
+  const currentSelectionRef = useRef(selection);
+  currentSelectionRef.current = selection;
+  const mouseMenuRangeRef = useRef<Range | null>(null);
   const [translationEpoch, setTranslationEpoch] = useState(0);
   const [showAnnotPopup, setShowAnnotPopup] = useState(false);
   const [showDictionaryPopup, setShowDictionaryPopup] = useState(false);
@@ -502,6 +506,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
   const handleDismissPopup = useCallback(
     throttle(() => {
       instantLookupDeselectedRef.current = false;
+      mouseMenuRangeRef.current = null;
       setSelection(null);
       setShowAnnotPopup(false);
       setShowAnnotationNotes(false);
@@ -524,6 +529,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
     handleTouchEnd,
     handleTouchCancel,
     handleMouseDown,
+    handleSelectionKeyDown,
     handlePointerDown,
     handlePointerMove,
     handleNativeTouchMove,
@@ -550,6 +556,65 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
     getAnnotationText,
     handleDismissPopup,
   );
+
+  const dismissMouseSelectionMenu = () => {
+    if (!mouseMenuRangeRef.current) return false;
+    mouseMenuRangeRef.current = null;
+    setShowAnnotPopup(false);
+    return true;
+  };
+
+  const handleMouseSelectionMenu = (doc: Document, event: MouseEvent) => {
+    if (event.button !== 2 || appService?.isMobile) return false;
+    if (dismissMouseSelectionMenu()) return true;
+    const live = doc.getSelection();
+    if (!live || live.isCollapsed || !isPointerInsideSelection(live, event, 0)) return false;
+    const current = currentSelectionRef.current;
+    const hasCurrentSelection =
+      current &&
+      (current.range.startContainer.ownerDocument === doc ||
+        current.segments?.some((part) => part.range.startContainer.ownerDocument === doc));
+    mouseMenuRangeRef.current = (
+      hasCurrentSelection ? current.range : live.getRangeAt(0)
+    ).cloneRange();
+    if (hasCurrentSelection) setSelection({ ...current, quickActionHandled: true });
+    return true;
+  };
+
+  useEffect(() => {
+    const isToolbarTarget = (target: EventTarget | null) =>
+      target instanceof Element && !!target.closest('.selection-popup');
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse' && event.button === 0 && !isToolbarTarget(event.target)) {
+        dismissMouseSelectionMenu();
+      }
+    };
+    const onContextMenu = (event: MouseEvent) => {
+      const current = currentSelectionRef.current;
+      if (isToolbarTarget(event.target)) {
+        if (mouseMenuRangeRef.current) event.preventDefault();
+      } else if (
+        (mouseMenuRangeRef.current || current?.popup) &&
+        handleMouseSelectionMenu(document, event)
+      ) {
+        event.preventDefault();
+      }
+    };
+    const onPopupContextMenu = (event: CustomEvent) => {
+      const detail = event.detail as { key: string; doc: Document; mouse: MouseEvent };
+      return detail.key === bookKey && handleMouseSelectionMenu(detail.doc, detail.mouse);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('contextmenu', onContextMenu, true);
+    eventDispatcher.onSync('reader-selection-contextmenu', onPopupContextMenu);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('contextmenu', onContextMenu, true);
+      eventDispatcher.offSync('reader-selection-contextmenu', onPopupContextMenu);
+    };
+    // Section documents and the host use the same per-book selection.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookKey, appService?.isMobile]);
 
   const handleDismissPopupAndSelection = () => {
     handleDismissPopup();
@@ -593,6 +658,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
         rect?: TextSelection['rect'];
         getPopupCfi?: TextSelection['getPopupCfi'];
         quickAction?: boolean;
+        requiresContextMenu?: boolean;
       };
       if (detail.key !== bookKey) return;
       // Every event for this book advances the epoch so a handler still
@@ -682,13 +748,15 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
         page: getBookProgress(bookKey)?.page ?? 0,
         popup: true,
         getPopupCfi: detail.getPopupCfi,
+        requiresContextMenu: detail.requiresContextMenu,
       });
     };
     // A gesture in the popup re-arms the quick action like a pointerdown in
     // the book (see onLoad); Android re-arms from the native touchstart.
     const onFootnotePointerdown = (event: CustomEvent) => {
-      const detail = event.detail as { key: string; pointerType?: string };
+      const detail = event.detail as { key: string; pointerType?: string; button?: number };
       if (detail.key !== bookKey || appService?.isAndroidApp) return;
+      if (detail.pointerType === 'mouse' && detail.button === 0) dismissMouseSelectionMenu();
       // A new press is the reader's next gesture, not iOS re-confirming the
       // selection the instant dictionary dropped: on desktop the rest of the
       // popup stays clickable under the lookup, and a word selected or a click
@@ -764,7 +832,11 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
         opts,
       );
     }
-    detail.doc?.addEventListener('mousedown', (ev: MouseEvent) => handleMouseDown(ev));
+    detail.doc?.addEventListener('mousedown', (ev: MouseEvent) => {
+      if (ev.button === 0) dismissMouseSelectionMenu();
+      handleMouseDown(ev);
+    });
+    detail.doc?.addEventListener('keydown', (ev: KeyboardEvent) => handleSelectionKeyDown(ev));
     detail.doc?.addEventListener('pointerdown', handlePointerDown.bind(null, doc, index), opts);
     detail.doc?.addEventListener('pointermove', handlePointerMove.bind(null, doc, index), opts);
     detail.doc?.addEventListener('pointercancel', handlePointerCancel.bind(null, doc, index));
@@ -779,8 +851,14 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
     // dictionary the reader had asked for — under an unrequested translation
     // (#5821). PDF selections now take the same path as every other format.
 
-    // Disable the default context menu on mobile devices (selection handles suffice)
-    detail.doc?.addEventListener('contextmenu', (ev: Event) => handleContextmenu(ev));
+    detail.doc?.addEventListener('contextmenu', (ev: MouseEvent) => {
+      if (ev.defaultPrevented) return;
+      if (handleMouseSelectionMenu(doc, ev)) {
+        ev.preventDefault();
+        return;
+      }
+      handleContextmenu(ev);
+    });
   };
 
   const onCreateOverlay = (event: Event) => {
@@ -1311,6 +1389,14 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
     // creates the record when none exists at the CFI yet).
     setHighlightOptionsVisible(highlightOptionsAvailable);
     if (selection && selection.text.trim().length > 0) {
+      const menuRange = mouseMenuRangeRef.current;
+      if (
+        selection.requiresContextMenu &&
+        (!menuRange || !isSameRange(menuRange, selection.range))
+      ) {
+        setShowAnnotPopup(false);
+        return;
+      }
       // Read-and-reset the Word Lens dictionary flag up front so it can never
       // stick to a later selection if an early return below fires (e.g. a gloss
       // tap whose synthesized range yields an off-frame/zero position).
@@ -1385,7 +1471,8 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
         enableAnnotationQuickActions &&
         annotationQuickAction &&
         isTextSelected.current &&
-        !selection.quickActionHandled
+        !selection.quickActionHandled &&
+        !selection.requiresContextMenu
       ) {
         handleQuickAction();
       } else {
@@ -1479,7 +1566,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
   }, [selection?.cfi, showAnnotationNotes, config.booknotes]);
 
   const handleShowAnnotPopup = () => {
-    if (!appService?.isMobile) {
+    if (!appService?.isMobile && !mouseMenuRangeRef.current) {
       containerRef.current?.focus();
     }
     setShowAnnotPopup(true);

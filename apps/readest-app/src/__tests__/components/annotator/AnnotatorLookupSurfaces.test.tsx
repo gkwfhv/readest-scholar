@@ -13,7 +13,7 @@
  * surface on the frame it opened.
  */
 
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { eventDispatcher } from '@/utils/event';
 import type { TextSelection } from '@/utils/sel';
@@ -248,7 +248,7 @@ vi.mock('@/app/reader/components/annotator/ImportAnnotationsDialog', () => ({
   default: () => null,
 }));
 vi.mock('@/app/reader/components/annotator/AnnotationPopup', () => ({
-  default: () => <div data-testid='annotation-toolbar' />,
+  default: () => <div className='selection-popup' data-testid='annotation-toolbar' />,
 }));
 // The dismiss button stands in for the popup's close / backdrop tap, so a test
 // can drive the route back out of the lookup. Each surface reads its text the
@@ -279,7 +279,7 @@ vi.mock('@/app/reader/components/annotator/ProofreadPopup', () => ({
 
 import Annotator from '@/app/reader/components/annotator/Annotator';
 
-const selectText = async () => {
+const selectText = async (requiresContextMenu = false) => {
   // The selection effect needs the book's grid cell to measure against.
   if (!document.querySelector('#gridcell-book-1')) {
     const gridCell = document.createElement('div');
@@ -297,8 +297,10 @@ const selectText = async () => {
       range,
       index: 0,
       cfi: 'epubcfi(/6/2!/4/2)',
+      requiresContextMenu,
     });
   });
+  return { paragraph, range };
 };
 
 /** What `suppressNativeSelectionHandles` does once the range is back. */
@@ -325,6 +327,38 @@ beforeEach(() => {
 });
 
 afterEach(cleanup);
+
+test('keeps mouse text selected until a right click opens the toolbar and an outside click closes it', async () => {
+  render(<Annotator bookKey='book-1' contentInsets={{ top: 0, right: 0, bottom: 0, left: 0 }} />);
+  const { paragraph, range } = await selectText(true);
+  const selection = document.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  Object.defineProperty(range, 'getClientRects', {
+    value: () => [new DOMRect(100, 100, 100, 20)],
+  });
+
+  try {
+    expect(selection.toString()).toBe('selected text');
+    expect(screen.queryByTestId('annotation-toolbar')).toBeNull();
+    fireEvent.contextMenu(paragraph, { button: 2, clientX: 120, clientY: 110 });
+    const toolbar = await screen.findByTestId('annotation-toolbar');
+    fireEvent.contextMenu(toolbar, { button: 2 });
+    expect(screen.queryByTestId('annotation-toolbar')).toBeTruthy();
+
+    const outsidePress = new MouseEvent('pointerdown', { button: 0, bubbles: true });
+    Object.defineProperty(outsidePress, 'pointerType', { value: 'mouse' });
+    fireEvent(document.body, outsidePress);
+    expect(screen.queryByTestId('annotation-toolbar')).toBeNull();
+    fireEvent.contextMenu(paragraph, { button: 2, clientX: 120, clientY: 110 });
+    expect(await screen.findByTestId('annotation-toolbar')).toBeTruthy();
+    fireEvent.contextMenu(document.body, { button: 2, clientX: 20, clientY: 20 });
+    expect(screen.queryByTestId('annotation-toolbar')).toBeNull();
+  } finally {
+    selection.removeAllRanges();
+    paragraph.remove();
+  }
+});
 
 describe('fixed-layout cross-page highlights', () => {
   test('stores each selected page on its own note', async () => {

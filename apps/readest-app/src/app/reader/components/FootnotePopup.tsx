@@ -337,6 +337,7 @@ const FootnotePopup: React.FC<FootnotePopupProps> = ({
         // once no pointer is down: on release, or for a touch selection, after
         // the system long-press took over the gesture (#6804).
         let pointerDown = false;
+        let mouseSelection = false;
         const report = (tap: boolean) => {
           if (!doc.defaultView) return; // popup already torn down
           const sel = doc.getSelection();
@@ -358,6 +359,7 @@ const FootnotePopup: React.FC<FootnotePopupProps> = ({
             href: footnoteHrefRef.current?.split('#')[0],
             getPopupCfi,
             quickAction: tap || !pointerDown,
+            requiresContextMenu: mouseSelection,
           });
         };
         let selectionTimer: ReturnType<typeof setTimeout> | null = null;
@@ -366,26 +368,38 @@ const FootnotePopup: React.FC<FootnotePopupProps> = ({
           selectionTimer = setTimeout(() => report(false), 250);
         });
         doc.addEventListener('pointerdown', (ev: PointerEvent) => {
+          if (ev.button === 2) return;
           pointerDown = true;
+          mouseSelection = ev.pointerType === 'mouse';
           // A new gesture re-arms the Annotator's quick action, as a pointerdown
           // in the book does; without it only the first popup selection ran it.
           eventDispatcher.dispatch('footnote-pointerdown', {
             key: bookKey,
             pointerType: ev.pointerType,
+            button: ev.button,
           });
         });
         doc.addEventListener('pointercancel', () => {
           pointerDown = false;
         });
-        doc.addEventListener('pointerup', () => {
+        doc.addEventListener('pointerup', (ev: PointerEvent) => {
+          if (ev.button === 2) return;
           pointerDown = false;
           if (selectionTimer) clearTimeout(selectionTimer);
           report(true);
         });
-        if (appService?.isMobile) {
-          // Same as the main view: the selection handles suffice on mobile.
-          doc.addEventListener('contextmenu', (ev: Event) => ev.preventDefault());
-        }
+        doc.addEventListener('contextmenu', (ev: MouseEvent) => {
+          if (
+            appService?.isMobile ||
+            eventDispatcher.dispatchSync('reader-selection-contextmenu', {
+              key: bookKey,
+              doc,
+              mouse: ev,
+            })
+          ) {
+            ev.preventDefault();
+          }
+        });
 
         // Each request builds its own view; a superseded one still loads, and
         // must not resize or repaint the popup the newer request now owns.
@@ -869,6 +883,7 @@ const FootnotePopup: React.FC<FootnotePopupProps> = ({
     if (!showPopup) return undefined;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let hadSelection = false;
+    let mouseSelection = false;
     const report = () => {
       if (footnoteViewRef.current) return; // a real footnote popup owns its own doc
       const container = footnoteRef.current;
@@ -877,7 +892,12 @@ const FootnotePopup: React.FC<FootnotePopupProps> = ({
       const range = sel.isCollapsed || !sel.toString().trim() ? null : sel.getRangeAt(0);
       if (range && container.contains(range.commonAncestorContainer)) {
         hadSelection = true;
-        eventDispatcher.dispatch('footnote-selection', { key: bookKey, range, index: -1 });
+        eventDispatcher.dispatch('footnote-selection', {
+          key: bookKey,
+          range,
+          index: -1,
+          requiresContextMenu: mouseSelection,
+        });
       } else if (hadSelection) {
         hadSelection = false;
         eventDispatcher.dispatch('footnote-selection', { key: bookKey });
@@ -889,14 +909,22 @@ const FootnotePopup: React.FC<FootnotePopupProps> = ({
     };
     // Report the finished drag immediately instead of waiting out the debounce,
     // matching the popup-document path.
-    const onPointerUp = () => {
+    const onPointerDown = (ev: PointerEvent) => {
+      if (ev.button !== 2 && footnoteRef.current?.contains(ev.target as Node)) {
+        mouseSelection = ev.pointerType === 'mouse';
+      }
+    };
+    const onPointerUp = (ev: PointerEvent) => {
+      if (ev.button === 2) return;
       if (timer) clearTimeout(timer);
       report();
     };
+    document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('selectionchange', onSelectionChange);
     document.addEventListener('pointerup', onPointerUp);
     return () => {
       if (timer) clearTimeout(timer);
+      document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('selectionchange', onSelectionChange);
       document.removeEventListener('pointerup', onPointerUp);
     };

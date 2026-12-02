@@ -350,6 +350,7 @@ const ParagraphOverlay: React.FC<ParagraphOverlayProps> = ({
   // paragraph — anchors highlights and notes. A copy of the range is handed
   // over so a click that collapses the live selection (a toolbar button) does
   // not pull the toolbar off the text.
+  const mouseSelectionRef = useRef(false);
   const reportSelection = useCallback(() => {
     const cloneRoot = getCloneRoot();
     const range = getSelectionRangeWithin(cloneRoot);
@@ -385,6 +386,7 @@ const ParagraphOverlay: React.FC<ParagraphOverlayProps> = ({
       index: index ?? -1,
       cfi,
       href: getProgress(bookKey)?.sectionHref,
+      requiresContextMenu: mouseSelectionRef.current,
     });
   }, [bookKey, getCloneRoot, getView, getProgress]);
 
@@ -564,16 +566,24 @@ const ParagraphOverlay: React.FC<ParagraphOverlayProps> = ({
       if (timer) clearTimeout(timer);
       timer = setTimeout(reportSelection, 250);
     };
-    const handlePointerUp = () => {
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.button !== 2 && getCloneRoot()?.contains(event.target as Node)) {
+        mouseSelectionRef.current = event.pointerType === 'mouse';
+      }
+    };
+    const handlePointerUp = (event: PointerEvent) => {
+      if (event.button === 2) return;
       if (timer) clearTimeout(timer);
       timer = null;
       reportSelection();
     };
     document.addEventListener('selectionchange', handleSelectionChange);
+    document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('pointerup', handlePointerUp);
     return () => {
       if (timer) clearTimeout(timer);
       document.removeEventListener('selectionchange', handleSelectionChange);
+      document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('pointerup', handlePointerUp);
       clearReportedSelection();
     };
