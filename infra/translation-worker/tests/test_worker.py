@@ -167,6 +167,36 @@ class WorkerContractTests(unittest.TestCase):
                 original_with_markup,
             )
 
+    def test_pdf_coverage_rejects_unchanged_body_but_allows_bilingual_original(self):
+        import fitz
+
+        paragraph = (
+            "The robot follows the person through the workspace and adjusts its movement "
+            "to avoid other people when they cross the path. The evaluation shows how "
+            "this approach can improve collaboration under the same conditions."
+        )
+        with tempfile.TemporaryDirectory() as folder, fitz.open() as source, fitz.open() as translated:
+            source.new_page().insert_textbox((30, 30, 420, 180), paragraph)
+            original = source.tobytes()
+            sha = hashlib.sha256(original).hexdigest()
+            output = Path(folder) / "translated.pdf"
+            page = translated.new_page()
+            page.insert_textbox((30, 30, 340, 180), paragraph)
+            page.insert_text((30, 220), "中文摘要。", fontname="china-ss")
+            with self.assertRaisesRegex(JobFailure, "incomplete_translation"):
+                output.write_bytes(translated.tobytes())
+                inspect_output(output, sha, 1, original)
+
+            page.add_redact_annot((25, 25, 420, 195))
+            page.apply_redactions()
+            page.insert_text((30, 50), "机器人跟随目标人物，并在行人经过时调整行进方向。", fontname="china-ss")
+            with fitz.open() as dual:
+                page = dual.new_page(width=1190, height=842)
+                page.show_pdf_page(fitz.Rect(0, 0, 595, 842), source, 0)
+                page.show_pdf_page(fitz.Rect(595, 0, 1190, 842), translated, 0)
+                output.write_bytes(dual.tobytes())
+            inspect_output(output, sha, 1, original, kind="dual")
+
     def test_partial_compatibility_cli_selects_only_requested_pages(self):
         args = build_cli_command(
             Path("/tmp/source.pdf"), Path("/tmp/out"), "dual",
@@ -418,11 +448,16 @@ class WorkerContractTests(unittest.TestCase):
         self.assertEqual(s3.puts, 0)
 
     def test_failed_publication_removes_only_new_derived_object(self):
+        import fitz
+
         account = "00000000-0000-4000-8000-000000000001"
         job_id = "00000000-0000-4000-8000-000000000002"
-        content = b"%PDF-1.7\nsource"
+        with fitz.open() as source, fitz.open() as output:
+            source.new_page()
+            content = source.tobytes()
+            output.new_page(width=1190)
+            translated = output.tobytes()
         source_hash = hashlib.sha256(content).hexdigest()
-        translated = b"%PDF-1.7\ntranslated"
 
         class FakeDb:
             finished = None
@@ -484,11 +519,16 @@ class WorkerContractTests(unittest.TestCase):
         self.assertEqual(s3.objects, {})
 
     def test_lost_publish_reply_preserves_committed_output(self):
+        import fitz
+
         account = "00000000-0000-4000-8000-000000000001"
         job_id = "00000000-0000-4000-8000-000000000002"
-        content = b"%PDF-1.7\nsource"
+        with fitz.open() as source, fitz.open() as output:
+            source.new_page()
+            content = source.tobytes()
+            output.new_page(width=1190)
+            translated = output.tobytes()
         source_hash = hashlib.sha256(content).hexdigest()
-        translated = b"%PDF-1.7\ntranslated"
 
         class FakeDb:
             def source(self, _job):

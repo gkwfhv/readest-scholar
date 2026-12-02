@@ -6,11 +6,54 @@ from engine import (
     apply_completion_token_limit,
     configure_openai_completion_limit,
     configure_plain_chinese_prompt,
+    guard_pdf_translation_replies,
+    normalize_pdf_batch_reply,
     append_json_response_constraint,
     strengthen_pdf2zh_json_contract,
     unwrap_structured_reply,
     strip_style_markup,
 )
+
+
+class PdfParagraphRecoveryTests(unittest.TestCase):
+    source = (
+        "The robot follows the person through the workspace and adjusts its movement "
+        "to avoid other people when they cross the path."
+    )
+    batch = (
+        '## Here is the input:\n\n'
+        '[{"id": 0, "input": "The abstract."}, {"id": 1, "input": "The introduction."}]'
+        + JSON_RESPONSE_SUFFIX
+    )
+
+    def test_partial_batch_keeps_valid_translation_and_recovers_missing_id(self):
+        response = ' ```json\n[{"id":"0","output":"摘要。"}]\n``` '
+        self.assertEqual(
+            normalize_pdf_batch_reply(self.batch, response),
+            '[{"id": 0, "output": "摘要。"}, {"id": 1, "output": "The introduction."}]',
+        )
+
+    def test_malformed_batch_uses_each_original_input_as_fallback(self):
+        self.assertEqual(
+            normalize_pdf_batch_reply(self.batch, '[{"id":0,"output":'),
+            '[{"id": 0, "output": "The abstract."}, {"id": 1, "output": "The introduction."}]',
+        )
+
+    def test_plain_english_echo_gets_one_uncached_retry(self):
+        class Translator:
+            def __init__(self):
+                self.calls = []
+
+            def llm_translate(self, prompt, ignore_cache=False, rate_limit_params=None):
+                self.calls.append((prompt, ignore_cache, rate_limit_params))
+                return PdfParagraphRecoveryTests.source if len(self.calls) == 1 else "机器人跟随目标人物，遇到行人横穿路线时会调整行进方向。"
+
+        guard_pdf_translation_replies(Translator)
+        model = Translator()
+        prompt = "Rules\nNow translate the following text:\n\n" + self.source
+        self.assertIn("机器人", model.llm_translate(prompt))
+        self.assertEqual([call[1] for call in model.calls], [False, True])
+        self.assertTrue(model.calls[1][0].endswith(self.source))
 
 
 class FallbackReplyTests(unittest.TestCase):

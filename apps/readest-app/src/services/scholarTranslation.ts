@@ -686,6 +686,8 @@ export function describeJobFailure(
       return _('Translation took too long and was stopped.');
     case 'model_response_invalid':
       return _('The translation model kept returning unusable output.');
+    case 'incomplete_translation':
+      return _('Some PDF paragraphs could not be translated. Try translating again.');
     default:
       return _('Translation failed');
   }

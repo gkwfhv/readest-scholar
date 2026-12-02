@@ -2694,6 +2694,7 @@
   "This PDF has too many pages to translate.": "該 PDF 頁數過多，無法翻譯。",
   "Translation took too long and was stopped.": "翻譯耗時過長，已停止。",
   "The translation model kept returning unusable output.": "翻譯模型持續回傳無效內容，已停止。",
+  "Some PDF paragraphs could not be translated. Try translating again.": "PDF 中仍有段落未譯完，請重新翻譯。",
   "The PDF is not available on this device.": "該 PDF 在此裝置上不可用。",
   "This book has a translated copy.": "該書有譯文版本。",
   "Downloading translated PDF...": "正在下載譯文 PDF…",

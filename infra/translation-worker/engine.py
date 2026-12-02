@@ -12,6 +12,7 @@ import babeldoc.assets.assets
 from pdf2zh_next.config import ConfigManager
 from pdf2zh_next.high_level import do_translate_async_stream
 
+from pdf_translation_quality import missed_chinese_prose
 from translation_style import NATURAL_CHINESE_RULES
 
 
@@ -21,6 +22,13 @@ JSON_RESPONSE_SUFFIX = (
     "include its translated output. Do not return prose, explanations, or Markdown."
 )
 SCHOLAR_MAX_COMPLETION_TOKENS = 20480
+PDF_BATCH_INPUT = "## Here is the input:\n\n"
+PDF_PARAGRAPH_INPUT = "\nNow translate the following text:\n\n"
+PDF_PARAGRAPH_RETRY = (
+    "\n\nThe preceding attempt left English prose untranslated. "
+    "Translate every sentence into natural Simplified Chinese. "
+    "Keep the original meaning, formatting tags and placeholders. Output only the translation."
+)
 
 
 def apply_completion_token_limit(options: dict) -> dict:
@@ -248,6 +256,80 @@ def unwrap_structured_reply(reply):
     return extracted or text
 
 
+def normalize_pdf_batch_reply(prompt: str, reply: str) -> str:
+    _, marker, payload = prompt.partition(PDF_BATCH_INPUT)
+    if not marker:
+        return reply
+    try:
+        requested, _ = json.JSONDecoder().raw_decode(payload.lstrip())
+    except ValueError:
+        return reply
+
+    text = reply.strip()
+    fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```|<json>\s*(.*?)\s*</json>", text, re.I | re.S)
+    if fenced:
+        text = fenced.group(1) if fenced.group(1) is not None else fenced.group(2)
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        parsed = []
+    if isinstance(parsed, dict):
+        parsed = [parsed]
+    if not isinstance(parsed, list):
+        parsed = []
+
+    candidates = {}
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        identifier = str(item.get("id"))
+        output = item.get("output")
+        candidates[identifier] = output if identifier not in candidates else None
+
+    recovered = []
+    for item in requested:
+        identifier = item["id"]
+        source = item["input"]
+        output = candidates.get(str(identifier))
+        if not isinstance(output, str) or not output.strip() or missed_chinese_prose(source, output):
+            # BabelDOC retries an unchanged item on its single-paragraph path.
+            # Supplying the exact input also keeps valid siblings in the batch.
+            output = source
+        recovered.append({"id": identifier, "output": output})
+    return json.dumps(recovered, ensure_ascii=False)
+
+
+def guard_pdf_translation_replies(translator_cls=None) -> None:
+    """Recover dropped batch items and retry an unusable plain reply once."""
+    if translator_cls is None:
+        from pdf2zh_next.translator.translator_impl.openai import OpenAITranslator
+        translator_cls = OpenAITranslator
+    if getattr(translator_cls, "_scholar_pdf_reply_guard", False):
+        return
+    original = translator_cls.llm_translate
+
+    def guarded(self, text, ignore_cache=False, rate_limit_params=None):
+        reply = original(self, text, ignore_cache=ignore_cache, rate_limit_params=rate_limit_params)
+        if not isinstance(text, str):
+            return reply
+        if rate_limit_params and rate_limit_params.get("request_json_mode"):
+            return normalize_pdf_batch_reply(text, reply or "")
+        task, marker, source = text.partition(PDF_PARAGRAPH_INPUT)
+        if not marker or not missed_chinese_prose(source, reply or ""):
+            return reply
+        print("@@PDF_PARAGRAPH_RETRY", flush=True)
+        retry = original(
+            self, task + PDF_PARAGRAPH_RETRY + marker + source,
+            ignore_cache=True, rate_limit_params=rate_limit_params,
+        )
+        if missed_chinese_prose(source, retry or ""):
+            return source
+        return retry
+
+    translator_cls.llm_translate = guarded
+    translator_cls._scholar_pdf_reply_guard = True
+
+
 def sanitize_fallback_output(translator_cls=None) -> None:
     """Strip structured replies from the plain-text fallback translation path."""
     if translator_cls is None:
@@ -342,6 +424,7 @@ async def main() -> int:
     configure_openai_completion_limit()
     configure_model_call_probe()
     sanitize_fallback_output()
+    guard_pdf_translation_replies()
     guard_rich_text_markup()
     strengthen_pdf2zh_json_contract()
     settings = ConfigManager().initialize_config()
