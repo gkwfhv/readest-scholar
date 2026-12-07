@@ -63,14 +63,18 @@ const mockGetConfig = vi.fn(() => ({
 const mockSetConfig = vi.fn();
 
 vi.mock('@/store/readerStore', () => ({
-  useReaderStore: () => ({
+  useReaderStore: (selector: (value: ReturnType<typeof getMockReaderStoreState>) => unknown) =>
+    selector(getMockReaderStoreState()),
+}));
+function getMockReaderStoreState() {
+  return {
     getView: () => mockView,
     getViewState: () => currentViewState,
     getViewSettings: () => currentViewSettings,
     setViewSettings: vi.fn(),
     setHoveredBookKey: mockSetHoveredBookKey,
-  }),
-}));
+  };
+}
 
 vi.mock('@/store/sidebarStore', () => ({
   useSidebarStore: Object.assign(
@@ -105,12 +109,16 @@ vi.mock('@/context/EnvContext', () => ({
 }));
 
 vi.mock('@/store/bookDataStore', () => ({
-  useBookDataStore: () => ({
+  useBookDataStore: (selector: (value: ReturnType<typeof getMockBookDataStoreState>) => unknown) =>
+    selector(getMockBookDataStoreState()),
+}));
+function getMockBookDataStoreState() {
+  return {
     getBookData: () => currentBookData,
     getConfig: mockGetConfig,
     setConfig: mockSetConfig,
-  }),
-}));
+  };
+}
 
 vi.mock('@/store/notebookStore', () => ({
   useNotebookStore: () => ({

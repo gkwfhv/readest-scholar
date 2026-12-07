@@ -5,8 +5,9 @@ import { useSettingsStore } from '@/store/settingsStore';
 
 export const useLibrary = () => {
   const { envConfig } = useEnv();
-  const { setLibrary, libraryLoaded: storeLibraryLoaded } = useLibraryStore();
-  const { setSettings } = useSettingsStore();
+  const setLibrary = useLibraryStore((s) => s.setLibrary);
+  const storeLibraryLoaded = useLibraryStore((s) => s.libraryLoaded);
+  const setSettings = useSettingsStore((s) => s.setSettings);
   // Skip the disk reload when another mount has already populated the store —
   // re-reading would clobber transient in-memory entries (e.g. OPDS-PSE
   // streamed books) that aren't persisted to disk.

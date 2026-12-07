@@ -29,7 +29,8 @@ vi.mock('@/store/settingsStore', () => ({
   useSettingsStore: () => ({ settings: { alwaysShowStatusBar: false } }),
 }));
 vi.mock('@/store/readerStore', () => ({
-  useReaderStore: () => ({ hoveredBookKey: h.hoveredBookKey }),
+  useReaderStore: (selector: (state: { hoveredBookKey: string }) => unknown) =>
+    selector({ hoveredBookKey: h.hoveredBookKey }),
 }));
 vi.mock('@/store/sidebarStore', () => ({
   useSidebarStore: () => ({ getIsSideBarVisible: () => false }),

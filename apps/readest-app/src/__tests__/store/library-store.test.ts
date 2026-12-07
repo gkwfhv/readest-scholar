@@ -182,14 +182,28 @@ describe('libraryStore', () => {
       expect(book?.updatedAt).toBeGreaterThan(0);
     });
 
+    test('does not republish the library for movement within the same displayed page', () => {
+      useLibraryStore.getState().setLibrary([makeBook({ hash: 'a', progress: [10, 100] })]);
+      const previous = useLibraryStore.getState();
+      const subscriber = vi.fn();
+      const unsubscribe = useLibraryStore.subscribe(subscriber);
+      try {
+        useLibraryStore.getState().updateBookProgress('a', [10, 100], undefined);
+        expect(useLibraryStore.getState()).toBe(previous);
+        expect(subscriber).not.toHaveBeenCalled();
+      } finally {
+        unsubscribe();
+      }
+    });
+
     test('does nothing for unknown hash', () => {
       useLibraryStore.getState().setLibrary([makeBook({ hash: 'a' })]);
       useLibraryStore.getState().updateBookProgress('nonexistent', [1, 1], undefined);
       expect(useLibraryStore.getState().library).toHaveLength(1);
     });
 
-    test('marks book as finished at 100%', () => {
-      const books = [makeBook({ hash: 'a' })];
+    test('marks a book as finished even when it was already displaying 100%', () => {
+      const books = [makeBook({ hash: 'a', progress: [100, 100] })];
       useLibraryStore.getState().setLibrary(books);
 
       useLibraryStore.getState().updateBookProgress('a', [100, 100], 'finished');

@@ -36,8 +36,19 @@ const SideBar = ({}) => {
   const { isSearchBarVisible, setSearchBarVisible } = useSidebarStore();
   const searchNavState = sideBarBookKey ? getSearchNavState(sideBarBookKey) : null;
   const { searchResults = null } = searchNavState || {};
-  const { getBookData, getConfig } = useBookDataStore();
-  const { getView, getViewSettings } = useReaderStore();
+  const book = useBookDataStore((s) =>
+    sideBarBookKey ? s.getBookData(sideBarBookKey)?.book : undefined,
+  );
+  const bookDoc = useBookDataStore((s) =>
+    sideBarBookKey ? s.getBookData(sideBarBookKey)?.bookDoc : undefined,
+  );
+  // The active tab selects which search receives input from the sidebar header.
+  const isAnnotationsTab = useBookDataStore(
+    (s) => s.getConfig(sideBarBookKey)?.viewSettings?.sideBarTab === 'annotations',
+  );
+  const getView = useReaderStore((s) => s.getView);
+  const isEink = useReaderStore((s) => s.getViewSettings(sideBarBookKey ?? '')?.isEink);
+  const rtl = useReaderStore((s) => s.getViewSettings(sideBarBookKey ?? '')?.rtl);
   const isMobile = window.innerWidth < 640;
   const [isFullHeightInMobile, setIsFullHeightInMobile] = useState(isMobile);
   const {
@@ -163,24 +174,14 @@ const SideBar = ({}) => {
     getView(sideBarBookKey)?.goTo(cfi);
   };
 
-  if (!sideBarBookKey) return null;
-
-  const viewSettings = getViewSettings(sideBarBookKey);
-  const bookData = getBookData(sideBarBookKey);
-  if (!bookData || !bookData.book || !bookData.bookDoc) {
-    return null;
-  }
-  const { book, bookDoc } = bookData;
+  if (!sideBarBookKey || !book || !bookDoc) return null;
   const languageDir = getBookDirFromLanguage(bookDoc.metadata.language);
-  // On the annotations tab the header search icon drives the annotation
-  // search in the toolbar instead of the in-book text search.
-  const isAnnotationsTab = getConfig(sideBarBookKey)?.viewSettings?.sideBarTab === 'annotations';
 
   return isSideBarVisible ? (
     <>
       {!isSideBarPinned && (
         <Overlay
-          className={clsx('z-[45]', viewSettings?.isEink ? '' : 'bg-black/50 sm:bg-black/20')}
+          className={clsx('z-[45]', isEink ? '' : 'bg-black/50 sm:bg-black/20')}
           onDismiss={handleClickOverlay}
         />
       )}
@@ -189,14 +190,14 @@ const SideBar = ({}) => {
         className={clsx(
           'sidebar-container flex min-w-60 select-none flex-col',
           'full-height transition-[padding-top] duration-300',
-          viewSettings?.isEink ? 'bg-base-100' : 'bg-base-200',
+          isEink ? 'bg-base-100' : 'bg-base-200',
           appService?.hasRoundedWindow && 'rounded-window-top-left rounded-window-bottom-left',
           isSideBarPinned ? 'z-20' : 'z-[45] shadow-2xl',
-          !isSideBarPinned && viewSettings?.isEink && 'border-base-content border-e',
+          !isSideBarPinned && isEink && 'border-base-content border-e',
         )}
         role='navigation'
         aria-label={_('Sidebar')}
-        dir={viewSettings?.rtl && languageDir === 'rtl' ? 'rtl' : 'ltr'}
+        dir={rtl && languageDir === 'rtl' ? 'rtl' : 'ltr'}
         style={{
           width: isMobile ? '100%' : `${sideBarWidth}`,
           maxWidth: isMobile ? '100%' : `${MAX_SIDEBAR_WIDTH * 100}%`,

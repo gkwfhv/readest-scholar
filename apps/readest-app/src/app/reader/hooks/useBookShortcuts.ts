@@ -33,17 +33,22 @@ interface UseBookShortcutsProps {
 }
 
 const useBookShortcuts = ({ sideBarBookKey, bookKeys }: UseBookShortcutsProps) => {
-  const { getView, getViewState, getViewSettings, setViewSettings, setHoveredBookKey } =
-    useReaderStore();
+  const getView = useReaderStore((s) => s.getView);
+  const getViewState = useReaderStore((s) => s.getViewState);
+  const getViewSettings = useReaderStore((s) => s.getViewSettings);
+  const setViewSettings = useReaderStore((s) => s.setViewSettings);
+  const setHoveredBookKey = useReaderStore((s) => s.setHoveredBookKey);
   const { toggleSideBar, setSideBarBookKey, setSideBarVisible, setSearchBarVisible } =
     useSidebarStore();
   const { settings, setSettingsDialogOpen, setSettingsDialogBookKey } = useSettingsStore();
   const { envConfig } = useEnv();
-  const { getBookData, getConfig, setConfig } = useBookDataStore();
+  const getBookData = useBookDataStore((s) => s.getBookData);
+  const getConfig = useBookDataStore((s) => s.getConfig);
+  const setConfig = useBookDataStore((s) => s.setConfig);
   const { toggleNotebook } = useNotebookStore();
   const { getNextBookKey } = useBooksManager();
   const lastParagraphToggleRef = useRef(0);
-  const viewSettings = getViewSettings(sideBarBookKey ?? '');
+  const viewSettings = useReaderStore((s) => s.getViewSettings(sideBarBookKey ?? ''));
   const fontSize = viewSettings?.defaultFontSize ?? 16;
   const lineHeight = viewSettings?.lineHeight ?? 1.6;
   const distance = fontSize * lineHeight * 3;

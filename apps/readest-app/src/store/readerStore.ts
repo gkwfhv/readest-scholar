@@ -520,7 +520,7 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
     const progress: [number, number] = [pageInfo.current + 1, pageInfo.total];
     const progressPercentage = Math.round((progress[0] / progress[1]) * 100);
 
-    // Lightweight library update — O(1) lookup, no array copy, no refreshGroups
+    // Look up the book without scanning the library or rebuilding its groups.
     const { getBookByHash, updateBookProgress } = useLibraryStore.getState();
     const existingBook = getBookByHash(id);
     if (existingBook) {
@@ -534,21 +534,27 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
       updateBookProgress(id, progress, newReadingStatus);
     }
 
-    // Only the primary view persists progress into the shared bookData
-    // config — secondary views in a parallel layout shouldn't overwrite
-    // it. Skip the bookDataStore write entirely when not primary to spare
-    // its subscribers a re-render.
+    // Parallel views keep their own progress. The primary view only needs a
+    // config write when the saved location or displayed progress changes.
     if (viewState.isPrimary) {
       useBookDataStore.setState((state) => {
         const existing = state.booksData[id];
         if (!existing) return state;
+        const config = existing.config;
+        if (
+          config?.location === location &&
+          config.progress?.[0] === progress[0] &&
+          config.progress[1] === progress[1]
+        ) {
+          return state;
+        }
         return {
           booksData: {
             ...state.booksData,
             [id]: {
               ...existing,
               config: {
-                ...existing.config,
+                ...config,
                 progress,
                 location,
               } as BookConfig,
@@ -558,11 +564,7 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
       });
     }
 
-    // Write progress to the standalone store. This is the only setState on
-    // the hot swipe path that the previous implementation routed through
-    // the (much bigger) readerStore — the split here is the whole point of
-    // the refactor: components subscribing to `useReaderStore()` without a
-    // selector will no longer re-render per page turn.
+    // The live view still gets the range and section data for every relocate.
     setBookProgress(key, {
       location,
       sectionHref: tocItem?.href,

@@ -140,12 +140,16 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     if (idx === undefined) return;
     const book = library[idx]!;
     const statusChanged = readingStatus !== book.readingStatus;
+    if (!statusChanged && book.progress?.[0] === progress[0] && book.progress[1] === progress[1]) {
+      return;
+    }
+    const now = Date.now();
     const updatedBook: Book = {
       ...book,
       progress,
       readingStatus,
-      readingStatusUpdatedAt: statusChanged ? Date.now() : book.readingStatusUpdatedAt,
-      updatedAt: Date.now(),
+      readingStatusUpdatedAt: statusChanged ? now : book.readingStatusUpdatedAt,
+      updatedAt: now,
     };
     const newLibrary = library.slice();
     newLibrary[idx] = updatedBook;
