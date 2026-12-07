@@ -26,24 +26,23 @@ vi.mock('@/context/EnvContext', () => ({
 vi.mock('@/hooks/useTranslation', () => ({
   useTranslation: () => (s: string) => s,
 }));
-vi.mock('@/store/readerStore', () => ({
-  useReaderStore: Object.assign(
-    () => ({
-      bookKeys: h.bookKeys,
-      setBookKeys: h.setBookKeysMock,
-      initViewState: h.initViewStateMock,
-    }),
-    {
-      getState: () => ({
-        getView: () => null,
-        setPreviewMode: vi.fn(),
-        viewStates: h.viewStates,
-        getProgress: () => (h.hasProgress ? {} : null),
-      }),
-      subscribe: () => () => {},
-    },
-  ),
-}));
+vi.mock('@/store/readerStore', () => {
+  const getState = () => ({
+    bookKeys: h.bookKeys,
+    setBookKeys: h.setBookKeysMock,
+    initViewState: h.initViewStateMock,
+    getView: () => null,
+    setPreviewMode: vi.fn(),
+    viewStates: h.viewStates,
+    getProgress: () => (h.hasProgress ? {} : null),
+  });
+  return {
+    useReaderStore: Object.assign(
+      (selector: (state: ReturnType<typeof getState>) => unknown) => selector(getState()),
+      { getState, subscribe: () => () => {} },
+    ),
+  };
+});
 vi.mock('@/store/readerProgressStore', () => ({
   useReaderProgressStore: {
     subscribe: (listener: () => void) => {
@@ -52,11 +51,16 @@ vi.mock('@/store/readerProgressStore', () => ({
     },
   },
 }));
-vi.mock('@/store/sidebarStore', () => ({
-  useSidebarStore: () => ({ sideBarBookKey: null, setSideBarBookKey: h.setSideBarBookKeyMock }),
-}));
+vi.mock('@/store/sidebarStore', () => {
+  const getState = () => ({ sideBarBookKey: null, setSideBarBookKey: h.setSideBarBookKeyMock });
+  return {
+    useSidebarStore: (selector: (state: ReturnType<typeof getState>) => unknown) =>
+      selector(getState()),
+  };
+});
 vi.mock('@/store/parallelViewStore', () => ({
-  useParallelViewStore: () => ({ setParallel: vi.fn() }),
+  useParallelViewStore: (selector: (state: { setParallel: () => void }) => unknown) =>
+    selector({ setParallel: vi.fn() }),
 }));
 vi.mock('@/utils/nav', () => ({ navigateToReader: vi.fn() }));
 

@@ -45,8 +45,11 @@ const Notebook: React.FC = () => {
     setNotebookPin,
     toggleNotebookPin,
   } = useNotebookStore();
-  const { getBookData } = useBookDataStore();
-  const { getViewSettings } = useReaderStore();
+  const bookDoc = useBookDataStore((s) =>
+    sideBarBookKey ? s.getBookData(sideBarBookKey)?.bookDoc : undefined,
+  );
+  const isEink = useReaderStore((s) => s.getViewSettings(sideBarBookKey ?? '')?.isEink);
+  const rtl = useReaderStore((s) => s.getViewSettings(sideBarBookKey ?? '')?.rtl);
   const { activeConversationId } = useAIChatStore();
 
   useNotebookDocumentCoordinator(sideBarBookKey);
@@ -125,17 +128,14 @@ const Notebook: React.FC = () => {
       onResize: handleNotebookResize,
     });
 
-  if (!sideBarBookKey) return null;
-  const bookData = getBookData(sideBarBookKey);
-  const viewSettings = getViewSettings(sideBarBookKey);
-  if (!bookData?.bookDoc) return null;
-  const languageDir = getBookDirFromLanguage(bookData.bookDoc.metadata.language);
+  if (!sideBarBookKey || !bookDoc) return null;
+  const languageDir = getBookDirFromLanguage(bookDoc.metadata.language);
 
   return isNotebookVisible ? (
     <>
       {!isNotebookPinned && (
         <Overlay
-          className={clsx('z-[45]', viewSettings?.isEink ? '' : 'bg-black/50 sm:bg-black/20')}
+          className={clsx('z-[45]', isEink ? '' : 'bg-black/50 sm:bg-black/20')}
           onDismiss={hideNotebook}
         />
       )}
@@ -144,14 +144,14 @@ const Notebook: React.FC = () => {
         className={clsx(
           'notebook-container right-0 flex min-w-60 select-none flex-col',
           'full-height font-sans text-base font-normal transition-[padding-top] duration-300 sm:text-sm',
-          viewSettings?.isEink ? 'bg-base-100' : 'bg-base-200',
+          isEink ? 'bg-base-100' : 'bg-base-200',
           appService?.hasRoundedWindow && 'rounded-window-top-right rounded-window-bottom-right',
           isNotebookPinned ? 'z-20' : 'z-[45] shadow-2xl',
-          !isNotebookPinned && viewSettings?.isEink && 'border-base-content border-s',
+          !isNotebookPinned && isEink && 'border-base-content border-s',
         )}
         role='group'
         aria-label={_('AI Assistant')}
-        dir={viewSettings?.rtl && languageDir === 'rtl' ? 'rtl' : 'ltr'}
+        dir={rtl && languageDir === 'rtl' ? 'rtl' : 'ltr'}
         style={{
           width: isMobile ? '100%' : notebookWidth,
           maxWidth: isMobile ? '100%' : `${MAX_NOTEBOOK_WIDTH * 100}%`,

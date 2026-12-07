@@ -17,19 +17,27 @@ vi.mock('@/store/settingsStore', () => ({
   useSettingsStore: () => ({ settings: h.settings }),
 }));
 
-vi.mock('@/store/bookDataStore', () => ({
-  useBookDataStore: () => ({
+vi.mock('@/store/bookDataStore', () => {
+  const state = () => ({
     getBookData: () => ({ bookDoc: { metadata: { language: 'en' } } }),
     getConfig: () => ({ booknotes: [] }),
     setConfig: vi.fn(),
     updateBooknotes: vi.fn(),
     saveConfig: vi.fn(),
-  }),
-}));
+  });
+  return {
+    useBookDataStore: (selector?: (value: ReturnType<typeof state>) => unknown) =>
+      selector ? selector(state()) : state(),
+  };
+});
 
-vi.mock('@/store/readerStore', () => ({
-  useReaderStore: () => ({ getViewSettings: () => ({ rtl: false, isEink: false }) }),
-}));
+vi.mock('@/store/readerStore', () => {
+  const state = () => ({ getViewSettings: () => ({ rtl: false, isEink: false }) });
+  return {
+    useReaderStore: (selector?: (value: ReturnType<typeof state>) => unknown) =>
+      selector ? selector(state()) : state(),
+  };
+});
 
 vi.mock('@/store/sidebarStore', () => ({
   useSidebarStore: () => ({

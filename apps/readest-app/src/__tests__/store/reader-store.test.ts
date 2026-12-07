@@ -285,6 +285,47 @@ describe('readerStore', () => {
     });
   });
 
+  test('updates the saved position within a page without rewriting an identical position', () => {
+    const key = 'position-0';
+    seedViewState(key);
+    useBookDataStore.setState({
+      booksData: {
+        position: {
+          id: 'position',
+          book: null,
+          file: null,
+          config: { updatedAt: 1000, progress: [2, 10], location: 'previous' },
+          bookDoc: null,
+          isFixedLayout: true,
+        },
+      },
+    });
+    const setProgress = useReaderStore.getState().setProgress;
+    const page = { current: 1, total: 10 };
+    const moveTo = (location: string) =>
+      setProgress(
+        key,
+        location,
+        { id: 1, index: 1, href: 'p2', label: '2' },
+        null,
+        page,
+        page,
+        { section: 0, total: 0 },
+        document.createRange(),
+        0.2,
+      );
+
+    moveTo('next');
+    const afterMove = useBookDataStore.getState();
+    expect(afterMove.booksData['position']?.config).toMatchObject({
+      location: 'next',
+      progress: [2, 10],
+    });
+    moveTo('next');
+    expect(useReaderStore.getState().getProgress(key)?.location).toBe('next');
+    expect(useBookDataStore.getState()).toBe(afterMove);
+  });
+
   describe('setBookmarkRibbonVisibility', () => {
     test('sets ribbonVisible on view state', () => {
       seedViewState('book-1');

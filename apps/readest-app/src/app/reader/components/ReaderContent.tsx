@@ -76,12 +76,14 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
   const searchParams = useSearchParams();
   const { envConfig, appService } = useEnv();
   const { bookKeys, dismissBook, getNextBookKey } = useBooksManager();
-  const { sideBarBookKey, setSideBarBookKey } = useSidebarStore();
-  const { saveSettings } = useSettingsStore();
-  const { getConfig, setConfig, getBookData, saveConfig } = useBookDataStore();
-  const { getView, setBookKeys, getViewSettings } = useReaderStore();
-  const { initViewState, getViewState, clearViewState } = useReaderStore();
-  const { isSettingsDialogOpen, settingsDialogBookKey } = useSettingsStore();
+  const sideBarBookKey = useSidebarStore((s) => s.sideBarBookKey);
+  const setSideBarBookKey = useSidebarStore((s) => s.setSideBarBookKey);
+  const saveSettings = useSettingsStore((s) => s.saveSettings);
+  const isSettingsDialogOpen = useSettingsStore((s) => s.isSettingsDialogOpen);
+  const settingsDialogBookKey = useSettingsStore((s) => s.settingsDialogBookKey);
+  const { getConfig, setConfig, getBookData, saveConfig } = useBookDataStore.getState();
+  const { getView, setBookKeys, getViewSettings, initViewState, getViewState, clearViewState } =
+    useReaderStore.getState();
   const [showDetailsBook, setShowDetailsBook] = useState<Book | null>(null);
   const [audiobookBookKey, setAudiobookBookKey] = useState<string | null>(null);
   const [hardcoverLinkBookKey, setHardcoverLinkBookKey] = useState<string | null>(null);
@@ -96,6 +98,23 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
   const [errorLoading, setErrorLoading] = useState(false);
   const [blockedNotebookBookKey, setBlockedNotebookBookKey] = useState<string | null>(null);
   const pendingNotebookTransitionRef = useRef<(() => Promise<void>) | null>(null);
+
+  const firstBookKey = bookKeys[0] ?? '';
+  const hasFirstBook = useBookDataStore((s) => {
+    const data = s.getBookData(firstBookKey);
+    return !!data?.book && !!data.bookDoc;
+  });
+  const hasViewSettings = useReaderStore((s) => !!s.getViewSettings(firstBookKey));
+  const readerReady = hasFirstBook && hasViewSettings;
+  const audiobookDoc = useBookDataStore((s) =>
+    audiobookBookKey ? (s.getBookData(audiobookBookKey)?.bookDoc ?? null) : null,
+  );
+
+  useEffect(() => {
+    if (!firstBookKey || readerReady || errorLoading) return;
+    const timer = setTimeout(() => setLoading(true), 200);
+    return () => clearTimeout(timer);
+  }, [firstBookKey, readerReady, errorLoading]);
 
   useBookShortcuts({ sideBarBookKey, bookKeys });
   const isAndroidApp = appService?.isAndroidApp === true;
@@ -453,10 +472,7 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
   };
 
   if (!bookKeys || bookKeys.length === 0) return null;
-  const bookData = getBookData(bookKeys[0]!);
-  const viewSettings = getViewSettings(bookKeys[0]!);
-  if (!bookData || !bookData.book || !bookData.bookDoc || !viewSettings) {
-    setTimeout(() => setLoading(true), 200);
+  if (!readerReady) {
     return (
       loading &&
       !errorLoading && (
@@ -476,10 +492,10 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
         onGoToLibrary={handleCloseBooksToLibrary}
       />
       {isSettingsDialogOpen && <SettingsDialog bookKey={settingsDialogBookKey} />}
-      {audiobookBookKey && getBookData(audiobookBookKey)?.bookDoc && (
+      {audiobookBookKey && audiobookDoc && (
         <AudiobookPairingDialog
           bookKey={audiobookBookKey}
-          bookDoc={getBookData(audiobookBookKey)!.bookDoc!}
+          bookDoc={audiobookDoc}
           onClose={() => setAudiobookBookKey(null)}
         />
       )}
