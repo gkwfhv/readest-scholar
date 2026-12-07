@@ -121,7 +121,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     # Regenerate whenever pnpm-lock.yaml changes: the nix-deps-check workflow
     # fails on pull requests that change the lockfile and prints the expected
     # hash in its log.
-    hash = "sha256-3qk1lN6Vg+49hKlwLePPGHhaB8K3LTNxkfutwlZbe0A=";
+    hash = "sha256-1U2Mt8LjLgD4yl5ii/8K0oD4liW4xeAkM9NJLOtZbAk=";
     pnpmInstallFlags = [
       # Increase number of fetch attempts to work around timeout issues on slow
       # networks: "TimeoutError: The operation was aborted due to timeout".
