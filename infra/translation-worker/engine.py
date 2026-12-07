@@ -12,6 +12,7 @@ import babeldoc.assets.assets
 from pdf2zh_next.config import ConfigManager
 from pdf2zh_next.high_level import do_translate_async_stream
 
+from pdf_math_fidelity import needs_original_font_encoding, preserve_pdf_math
 from pdf_translation_quality import missed_chinese_prose
 from translation_style import NATURAL_CHINESE_RULES
 
@@ -19,15 +20,17 @@ from translation_style import NATURAL_CHINESE_RULES
 JSON_RESPONSE_SUFFIX = (
     "\n\n## Final Response Constraint\n"
     "Return only the JSON array required by Output Format. Keep every requested id and "
-    "include its translated output. Do not return prose, explanations, or Markdown."
+    "include its translated output. Keep each formula placeholder exactly once in its original order. "
+    "Do not return prose, explanations, or Markdown."
 )
 SCHOLAR_MAX_COMPLETION_TOKENS = 20480
 PDF_BATCH_INPUT = "## Here is the input:\n\n"
 PDF_PARAGRAPH_INPUT = "\nNow translate the following text:\n\n"
 PDF_PARAGRAPH_RETRY = (
-    "\n\nThe preceding attempt left English prose untranslated. "
+    "\n\nThe preceding attempt left text untranslated or changed formula placeholders. "
     "Translate every sentence into natural Simplified Chinese. "
-    "Keep the original meaning, formatting tags and placeholders. Output only the translation."
+    "Keep the original meaning and formatting tags. Copy each formula placeholder exactly once "
+    "in its original order. Output only the translation."
 )
 
 
@@ -256,6 +259,16 @@ def unwrap_structured_reply(reply):
     return extracted or text
 
 
+FORMULA_PLACEHOLDER = re.compile(r"\{\s*v\s*(\d+)\s*\}", re.IGNORECASE)
+
+
+def needs_pdf_translation_retry(source: str, output: str) -> bool:
+    return (
+        FORMULA_PLACEHOLDER.findall(source) != FORMULA_PLACEHOLDER.findall(output)
+        or missed_chinese_prose(source, output)
+    )
+
+
 def normalize_pdf_batch_reply(prompt: str, reply: str) -> str:
     _, marker, payload = prompt.partition(PDF_BATCH_INPUT)
     if not marker:
@@ -291,7 +304,7 @@ def normalize_pdf_batch_reply(prompt: str, reply: str) -> str:
         identifier = item["id"]
         source = item["input"]
         output = candidates.get(str(identifier))
-        if not isinstance(output, str) or not output.strip() or missed_chinese_prose(source, output):
+        if not isinstance(output, str) or not output.strip() or needs_pdf_translation_retry(source, output):
             # BabelDOC retries an unchanged item on its single-paragraph path.
             # Supplying the exact input also keeps valid siblings in the batch.
             output = source
@@ -315,14 +328,14 @@ def guard_pdf_translation_replies(translator_cls=None) -> None:
         if rate_limit_params and rate_limit_params.get("request_json_mode"):
             return normalize_pdf_batch_reply(text, reply or "")
         task, marker, source = text.partition(PDF_PARAGRAPH_INPUT)
-        if not marker or not missed_chinese_prose(source, reply or ""):
+        if not marker or not needs_pdf_translation_retry(source, reply or ""):
             return reply
         print("@@PDF_PARAGRAPH_RETRY", flush=True)
         retry = original(
             self, task + PDF_PARAGRAPH_RETRY + marker + source,
             ignore_cache=True, rate_limit_params=rate_limit_params,
         )
-        if missed_chinese_prose(source, retry or ""):
+        if needs_pdf_translation_retry(source, retry or ""):
             return source
         return retry
 
@@ -426,14 +439,21 @@ async def main() -> int:
     sanitize_fallback_output()
     guard_pdf_translation_replies()
     guard_rich_text_markup()
+    preserve_pdf_math()
     strengthen_pdf2zh_json_contract()
     settings = ConfigManager().initialize_config()
     files = list(settings.basic.input_files)
     if len(files) != 1:
         raise ValueError("translation engine requires exactly one PDF")
+    source = Path(files[0])
+    if needs_original_font_encoding(source):
+        # MuPDF's font subsetter can remap glyphs in these embedded simple
+        # fonts even when the formula's original character codes are intact.
+        settings.pdf.skip_clean = True
+        print("@@PDF_ORIGINAL_FONT_ENCODING", flush=True)
     babeldoc.assets.assets.warmup()
     finished = False
-    async for event in do_translate_async_stream(settings, Path(files[0])):
+    async for event in do_translate_async_stream(settings, source):
         kind = event.get("type")
         if kind in {"progress_update", "progress_end"}:
             progress = event.get("overall_progress")
