@@ -1,4 +1,7 @@
+import json
 import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 from engine import (
     JSON_RESPONSE_SUFFIX,
@@ -13,6 +16,24 @@ from engine import (
     unwrap_structured_reply,
     strip_style_markup,
 )
+
+
+class ProtectedFontTests(unittest.TestCase):
+    def test_skips_font_subsetting_for_simple_cambria_math_in_a_figure(self):
+        from pdf_math_fidelity import needs_original_font_encoding
+
+        pdf = MagicMock()
+        pdf.__enter__.return_value = [pdf]
+        with patch("pdf_math_fidelity.pymupdf.open", return_value=pdf):
+            pdf.get_fonts.return_value = [
+                (925, "ttf", "TrueType", "AAAAAC+CambriaMath", "F11", "", 919),
+            ]
+            self.assertTrue(needs_original_font_encoding(Path("paper.pdf")))
+            pdf.get_fonts.return_value = [
+                (105, "ttf", "TrueType", "ABCDEZ+Cambria", "F2", "WinAnsiEncoding", 0),
+                (205, "ttf", "Type0", "Cambria Math", "F7", "Identity-H", 0),
+            ]
+            self.assertFalse(needs_original_font_encoding(Path("other.pdf")))
 
 
 class PdfParagraphRecoveryTests(unittest.TestCase):
@@ -38,6 +59,39 @@ class PdfParagraphRecoveryTests(unittest.TestCase):
             normalize_pdf_batch_reply(self.batch, '[{"id":0,"output":'),
             '[{"id": 0, "output": "The abstract."}, {"id": 1, "output": "The introduction."}]',
         )
+
+    def test_batch_keeps_formula_placeholders_exactly_once_and_in_order(self):
+        source = "Candidate {v1}, with weight {v2}."
+        prompt = '## Here is the input:\n\n' + json.dumps(
+            [{"id": 0, "input": source}]
+        )
+        for broken in (
+            "候选 {v1}，权重 1.40。",
+            "候选 {v1}{v1}，权重 {v2}。",
+            "{v2}，候选 {v1}。",
+        ):
+            with self.subTest(broken=broken):
+                reply = json.dumps([{"id": 0, "output": broken}])
+                output = json.loads(normalize_pdf_batch_reply(prompt, reply))[0]["output"]
+                self.assertEqual(output, source)
+        good = json.dumps([{"id": 0, "output": "候选 { v 1 }，权重 {v2}。"}])
+        self.assertIn("候选", normalize_pdf_batch_reply(prompt, good))
+
+    def test_plain_reply_with_changed_formula_retries_then_preserves_input(self):
+        class Translator:
+            def __init__(self):
+                self.calls = []
+
+            def llm_translate(self, prompt, ignore_cache=False, rate_limit_params=None):
+                self.calls.append(ignore_cache)
+                return "候选项，权重为 1.40。"
+
+        guard_pdf_translation_replies(Translator)
+        model = Translator()
+        source = "Candidate {v1}"
+        prompt = "Rules\nNow translate the following text:\n\n" + source
+        self.assertEqual(model.llm_translate(prompt), source)
+        self.assertEqual(model.calls, [False, True])
 
     def test_plain_english_echo_gets_one_uncached_retry(self):
         class Translator:
